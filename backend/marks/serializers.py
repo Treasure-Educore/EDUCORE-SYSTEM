@@ -233,6 +233,15 @@ class ContinuousAssessmentSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("total", "grade", "teacherName", "created_at", "updated_at")
 
+    CA_LIMITS = {"activity1": Decimal("3"), "activity2": Decimal("3"), "project": Decimal("10")}
+
+    def validate(self, attrs):
+        for field, limit in self.CA_LIMITS.items():
+            value = attrs.get(field)
+            if value is not None and not (0 <= value <= limit):
+                raise serializers.ValidationError({field: f"Must be between 0 and {limit}."})
+        return attrs
+
     def create(self, validated_data):
         request = self.context.get("request")
         if request and request.user.is_authenticated:
@@ -244,3 +253,18 @@ class ContinuousAssessmentSerializer(serializers.ModelSerializer):
         if request and request.user.is_authenticated:
             validated_data.setdefault("teacher", request.user)
         return super().update(instance, validated_data)
+
+
+class CABulkRecordSerializer(serializers.Serializer):
+    studentId = serializers.UUIDField()
+    activity1 = serializers.DecimalField(max_digits=4, decimal_places=1, min_value=0, max_value=3, allow_null=True, required=False)
+    activity2 = serializers.DecimalField(max_digits=4, decimal_places=1, min_value=0, max_value=3, allow_null=True, required=False)
+    project = serializers.DecimalField(max_digits=5, decimal_places=1, min_value=0, max_value=10, allow_null=True, required=False)
+    remarks = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+
+
+class CABulkSubmitSerializer(serializers.Serializer):
+    streamId = serializers.PrimaryKeyRelatedField(queryset=Stream.objects.all(), source="stream")
+    subjectId = serializers.PrimaryKeyRelatedField(queryset=Subject.objects.all(), source="subject")
+    termId = serializers.PrimaryKeyRelatedField(queryset=Term.objects.all(), source="term")
+    records = CABulkRecordSerializer(many=True, allow_empty=False)
