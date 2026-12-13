@@ -17,6 +17,7 @@ from .models import (
 )
 from .serializers import (
     BulkMarkSubmitSerializer,
+    CABulkSubmitSerializer,
     ContinuousAssessmentSerializer,
     MarkRowSerializer,
     MarksListQuerySerializer,
@@ -226,12 +227,17 @@ def _rebuild_summary(student, subject, term):
 
 class ContinuousAssessmentViewSet(viewsets.ModelViewSet):
     """
-    GET /api/assessments/?streamId=UUID&subjectId=UUID&termId=UUID
+    GET  /api/assessments/?streamId=UUID&subjectId=UUID&termId=UUID
     POST /api/assessments/bulk-submit/
     """
 
     serializer_class = ContinuousAssessmentSerializer
-    permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        if self.action in ("list", "retrieve"):
+            return [CanViewMarks()]
+        # Only the teacher who owns a record enters or edits CA marks.
+        return [IsTeacher()]
 
     def get_queryset(self):
         qs = ContinuousAssessment.objects.select_related(
@@ -255,46 +261,35 @@ class ContinuousAssessmentViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"], url_path="bulk-submit")
     def bulk_submit(self, request):
-        stream_id = request.data.get("streamId")
-        subject_id = request.data.get("subjectId")
-        term_id = request.data.get("termId")
-        records = request.data.get("records", [])
+        serializer = CABulkSubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
 
-        if not stream_id or not subject_id or not term_id:
-            return Response(
-                {"detail": "streamId, subjectId, and termId are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if not isinstance(records, list) or not records:
-            return Response(
-                {"detail": "records must be a non-empty list."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        valid_student_ids = set(
-            Student.objects.filter(stream_id=stream_id).values_list("id", flat=True)
+        stream_student_ids = set(
+            Student.objects.filter(stream=data["stream"]).values_list("id", flat=True)
         )
-
-        with transaction.atomic():
-            for record in records:
-                student_id = record.get("studentId")
-                if student_id not in {str(value) for value in valid_student_ids}:
-                    return Response(
-                        {"detail": f"Student {student_id} is not in the selected stream."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                ContinuousAssessment.objects.update_or_create(
-                    student_id=student_id,
-                    subject_id=subject_id,
-                    term_id=term_id,
-                    defaults={
-                        "teacher": request.user,
-                        "activity1": record.get("activity1"),
-                        "activity2": record.get("activity2"),
-                        "project": record.get("project"),
-                        "remarks": record.get("remarks", ""),
-                        "is_submitted": True,
-                    },
+        for record in data["records"]:
+            if record["studentId"] not in stream_student_ids:
+                return Response(
+                    {"detail": f"Student {record['studentId']} is not in the selected stream."},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        return Response({"detail": f"CA records saved for {len(records)} students."})
+        with transaction.atomic():
+            for record in data["records"]:
+                # Fetch + save (not update_or_create) so save() recomputes total and grade.
+                assessment, _ = ContinuousAssessment.objects.get_or_create(
+                    student_id=record["studentId"],
+                    subject=data["subject"],
+                    term=data["term"],
+                    defaults={"teacher": request.user},
+                )
+                assessment.teacher = request.user
+                assessment.activity1 = record.get("activity1")
+                assessment.activity2 = record.get("activity2")
+                assessment.project = record.get("project")
+                assessment.remarks = record["remarks"]
+                assessment.is_submitted = True
+                assessment.save()
+
+        return Response({"detail": f"CA records saved for {len(data['records'])} students."})
