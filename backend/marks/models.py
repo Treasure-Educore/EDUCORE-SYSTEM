@@ -222,6 +222,9 @@ class ContinuousAssessment(BaseModel):
                 self.grade = "Moderate"
             else:
                 self.grade = "Basic"
+        else:
+            self.total = None
+            self.grade = ""
         super().save(*args, **kwargs)
 
     def __str__(self):
