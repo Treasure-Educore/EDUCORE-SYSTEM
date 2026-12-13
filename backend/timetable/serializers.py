@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import Period, TimetableSlot
@@ -132,17 +133,25 @@ class TimetableSlotWriteSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         # validated_data has keys 'period','stream','subject','teacher'
         instance = TimetableSlot(**validated_data)
-        # run model validation (clean)
-        instance.full_clean()
+        self._validate_instance(instance)
         instance.save()
         return instance
 
     def update(self, instance, validated_data):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
-        instance.full_clean()
+        self._validate_instance(instance)
         instance.save()
         return instance
+
+    @staticmethod
+    def _validate_instance(instance):
+        try:
+            instance.full_clean()
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(
+                exc.message_dict if hasattr(exc, "error_dict") else {"detail": exc.messages}
+            )
 
     def to_representation(self, instance):
         # Return the read serializer representation on success
