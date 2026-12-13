@@ -6,7 +6,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from accounts.permissions import IsAdminOrHeadTeacher
+from accounts.permissions import CanRegisterStudents, IsAdminOrHeadTeacher
 
 from .models import ClassLevel, Club, Dormitory, Stream, Student
 from .serializers import (
@@ -15,6 +15,7 @@ from .serializers import (
     DormitoryOptionSerializer,
     StreamOptionSerializer,
     StudentCreateSerializer,
+    StudentDetailSerializer,
     StudentListSerializer,
     StudentUpdateSerializer,
 )
@@ -22,6 +23,8 @@ from .serializers import (
 
 class StudentPagination(PageNumberPagination):
     page_size = 25
+    page_size_query_param = "page_size"
+    max_page_size = 500
 
 
 class StudentViewSet(viewsets.ModelViewSet):
@@ -61,11 +64,15 @@ class StudentViewSet(viewsets.ModelViewSet):
             return StudentCreateSerializer
         if self.action in ("update", "partial_update"):
             return StudentUpdateSerializer
+        if self.action == "retrieve":
+            return StudentDetailSerializer
         return StudentListSerializer
 
     def get_permissions(self):
         if self.action in ("list", "retrieve"):
             permission_classes = (IsAuthenticated,)
+        elif self.action in ("create", "update", "partial_update"):
+            permission_classes = (CanRegisterStudents,)
         else:
             permission_classes = (IsAdminOrHeadTeacher,)
         return [permission() for permission in permission_classes]
