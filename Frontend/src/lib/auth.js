@@ -1,8 +1,8 @@
 import axios from "axios";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
-const TOKEN_URL = import.meta.env.VITE_JWT_TOKEN_URL || "/token/";
-const REFRESH_URL = import.meta.env.VITE_JWT_REFRESH_URL || "/token/refresh/";
+const TOKEN_URL = import.meta.env.VITE_JWT_TOKEN_URL || "/auth/login/";
+const REFRESH_URL = import.meta.env.VITE_JWT_REFRESH_URL || "/auth/refresh/";
 const STORAGE_KEY = "educore.auth";
 
 export const authHttp = axios.create({
@@ -113,9 +113,19 @@ function extractRefreshToken(data) {
 }
 
 export async function requestToken(credentials) {
-  return authHttp.post(TOKEN_URL, credentials, {
-    skipAuthRefresh: true,
-  });
+  // The backend signs in with email + password. The login form calls the email field "username".
+  return authHttp.post(
+    TOKEN_URL,
+    { email: credentials.username, password: credentials.password },
+    { skipAuthRefresh: true },
+  );
+}
+
+export function describeAuthError(error) {
+  if (!error?.response) return "Cannot reach the server. Check that the backend is running.";
+  if (error.response.status === 401) return "Incorrect email or password.";
+  if (error.response.status === 429) return "Too many sign-in attempts. Please wait a minute and try again.";
+  return error.response.data?.detail || "Sign in failed. Please try again.";
 }
 
 export async function requestRefresh(refreshToken) {
@@ -194,6 +204,12 @@ export async function loginWithCredentials(credentials) {
   return {
     accessToken,
     refreshToken,
-    user: data.user || deriveUser(accessToken, credentials.username),
+    // The backend returns the user's id, name and role next to the tokens.
+    user: {
+      id: data.id || null,
+      name: data.name || credentials.username,
+      email: credentials.username,
+      role: data.role || null,
+    },
   };
 }
