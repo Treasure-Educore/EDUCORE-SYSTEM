@@ -18,7 +18,7 @@ export default function PrincipalTopbar({ title, user, onMenuToggle, onSignOut }
   const triggerRef = useRef(null);
   const containerRef = useRef(null);
   const menuRef = useRef(null);
-  const displayName = user?.username || "Principal";
+  const displayName = user?.name || user?.username || "User";
   const subtitle = formatRoleLabel(user?.role);
 
   useEffect(() => {
