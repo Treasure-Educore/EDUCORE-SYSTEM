@@ -32,5 +32,9 @@ urlpatterns = [
     path('api/analytics/summary/', AnalyticsSummaryView.as_view(), name='analytics-summary'),
     path('api/', include('students.urls')),
     path('api/', include('marks.urls')),
+    path('api/', include('attendance.urls')),
+    path('api/', include('fees.urls')),
+    path('api/', include('reports.urls')),
+    path('api/', include('portfolios.urls')),
     path('api/terms/', TermListView.as_view(), name='terms'),
 ]
