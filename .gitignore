@@ -81,3 +81,8 @@ frontend/.vite/
 .DS_Store
 Thumbs.db
 tempCodeRunnerFile.py
+
+# Django
+backend/staticfiles/
+backend/.env
+*.sqlite3
