@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import api, { apiErrorMessage } from "../../api/api";
 import EmptyState from "../../components/EmptyState";
+import LoadingSkeleton from "../../components/LoadingSkeleton";
 import Modal from "../../components/Modal";
 import PageHeader from "../../components/PageHeader";
 import { useAuth } from "../../context/AuthContext";
-import { getStaffMemberById, primaryRoleOptions, secondaryRoleOptions, upsertStaffMember } from "../../data/staff";
-import { canAssignTeacherRoles } from "../../data/teacherPermissions";
+import { useParams } from "react-router-dom";
+import { canManageStaff } from "../../lib/permissions";
+import { administrativeTitles, backendRoleLabel, primaryRoleOf, staffTypeOf, teacherTitles, titleToBackendRole } from "../../lib/staffMapping";
 
 function ReadOnlyField({ label, value }) {
   return (
@@ -16,37 +20,50 @@ function ReadOnlyField({ label, value }) {
   );
 }
 
-function parseList(value) {
-  return String(value || "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
 export default function StaffRoles() {
   const { id } = useParams();
-  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { role } = useAuth();
-  const [staffMember, setStaffMember] = useState(() => getStaffMemberById(id));
+  const detailQuery = useQuery({ queryKey: ["staff", id], queryFn: () => api.staff.get(id) });
+  const streamsQuery = useQuery({ queryKey: ["streams"], queryFn: api.streams });
+  const member = detailQuery.data;
+
   const [open, setOpen] = useState(false);
-  const [primaryRole, setPrimaryRole] = useState(staffMember?.primaryRole || "Teacher");
-  const [additionalRoles, setAdditionalRoles] = useState(staffMember?.additionalRoles || []);
-  const [assignedClasses, setAssignedClasses] = useState(staffMember?.assignedClasses?.join(", ") || "");
+  const [primaryRole, setPrimaryRole] = useState("Teacher");
+  const [classTeacherOf, setClassTeacherOf] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const nextStaff = getStaffMemberById(id);
-    setStaffMember(nextStaff);
-    setPrimaryRole(nextStaff?.primaryRole || "Teacher");
-    setAdditionalRoles(nextStaff?.additionalRoles || []);
-    setAssignedClasses(nextStaff?.assignedClasses?.join(", ") || "");
-    setError("");
-  }, [id]);
+    if (!member) return;
+    setPrimaryRole(primaryRoleOf(member));
+    setClassTeacherOf(member.classTeacher && member.classTeacher !== "—" ? member.classTeacher : "");
+  }, [member]);
 
-  const roleChoices = useMemo(() => primaryRoleOptions, []);
-  const canEditRoles = canAssignTeacherRoles(role);
+  const saveMutation = useMutation({
+    mutationFn: (payload) => api.staff.update(id, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["staff"] });
+      setOpen(false);
+      setError("");
+    },
+    onError: (err) => setError(apiErrorMessage(err, "Unable to update roles.")),
+  });
 
-  if (!staffMember) {
+  if (!canManageStaff(role)) {
+    return (
+      <div className="page-stack">
+        <EmptyState title="Access denied" description="Only the principal and head teachers can change staff roles." />
+      </div>
+    );
+  }
+  if (detailQuery.isLoading) {
+    return (
+      <div className="page-stack">
+        <LoadingSkeleton rows={4} columns={2} />
+      </div>
+    );
+  }
+  if (detailQuery.isError || !member) {
     return (
       <div className="page-stack">
         <PageHeader
@@ -63,55 +80,22 @@ export default function StaffRoles() {
     );
   }
 
-  if (!canEditRoles) {
-    return (
-      <div className="page-stack">
-        <EmptyState
-          title="Access denied"
-          description="Only DOS, principals, and head teachers can assign class teacher or HOD roles."
-        />
-      </div>
-    );
-  }
-
-  function handleToggleRole(role) {
-    setAdditionalRoles((current) =>
-      current.includes(role) ? current.filter((item) => item !== role) : [...current, role],
-    );
-  }
+  const staffType = staffTypeOf(member);
+  const titles = staffType === "teacher" ? teacherTitles : administrativeTitles;
+  const streams = streamsQuery.data || [];
 
   function handleSave() {
     setError("");
-    const parsedClasses = parseList(assignedClasses);
-    if ((primaryRole === "Class Teacher" || additionalRoles.includes("Class Teacher")) && parsedClasses.length === 0) {
-      setError("Assign at least one class when Class Teacher is selected.");
+    if (primaryRole === "Class Teacher" && !classTeacherOf) {
+      setError("Pick the class this teacher leads.");
       return;
     }
-
-    try {
-      const saved = upsertStaffMember(
-        {
-          ...staffMember,
-          primaryRole,
-          additionalRoles,
-          assignedClasses: parsedClasses,
-          classAssigned: parsedClasses[0] || "",
-        },
-        staffMember,
-      );
-
-      setStaffMember(saved);
-      setOpen(false);
-      navigate(`/principal/staff/${saved.id}`, {
-        replace: true,
-        state: { flash: "Staff roles updated successfully." },
-      });
-    } catch (saveError) {
-      setError(saveError.message || "Unable to update roles.");
-    }
+    saveMutation.mutate({
+      role: titleToBackendRole(primaryRole, staffType),
+      class_teacher_stream: staffType === "teacher" ? classTeacherOf : "",
+      extra: { ...(member.extra || {}), primaryRole },
+    });
   }
-
-  const secondaryChoices = secondaryRoleOptions.filter((role) => role !== primaryRole);
 
   return (
     <div className="page-stack student-profile-page">
@@ -124,11 +108,11 @@ export default function StaffRoles() {
       </div>
 
       <PageHeader
-        title={`${staffMember.firstName} ${staffMember.lastName} - Roles`}
-        subtitle="Assign a primary role and any supporting roles for this staff member."
+        title={`${member.fullName} - Roles`}
+        subtitle="Change the job title and class assignment. The title decides what this person can do in the system."
         action={
           <div className="student-profile__actions">
-            <Link to={`/principal/staff/${staffMember.id}`} className="secondary-button">
+            <Link to={`/principal/staff/${member.id}`} className="secondary-button">
               Back
             </Link>
             <button type="button" className="primary-button" onClick={() => setOpen(true)}>
@@ -140,28 +124,25 @@ export default function StaffRoles() {
 
       <section className="student-profile__summary">
         <article className="student-profile__summary-card">
-          <strong>{staffMember.primaryRole}</strong>
-          <span>Primary Role</span>
+          <strong>{primaryRoleOf(member)}</strong>
+          <span>Job Title</span>
         </article>
         <article className="student-profile__summary-card">
-          <strong>{staffMember.additionalRoles?.length || 0}</strong>
-          <span>Additional Roles</span>
+          <strong>{backendRoleLabel[member.role] || member.role}</strong>
+          <span>System Access</span>
         </article>
         <article className="student-profile__summary-card">
-          <strong>{staffMember.assignedClasses?.length || 0}</strong>
-          <span>Assigned Classes</span>
+          <strong>{member.classTeacher && member.classTeacher !== "—" ? member.classTeacher : "None"}</strong>
+          <span>Class Teacher Of</span>
         </article>
       </section>
 
       <section className="student-profile__content">
         <div className="profile-grid">
-          <ReadOnlyField label="Employee Number" value={staffMember.employeeNumber} />
-          <ReadOnlyField label="Name" value={`${staffMember.firstName} ${staffMember.lastName}`} />
-          <ReadOnlyField label="Department" value={staffMember.department} />
-          <ReadOnlyField label="Staff Type" value={staffMember.staffType} />
-          <ReadOnlyField label="Current Primary Role" value={staffMember.primaryRole} />
-          <ReadOnlyField label="Secondary Roles" value={staffMember.additionalRoles?.join(", ") || "None"} />
-          <ReadOnlyField label="Assigned Classes" value={staffMember.assignedClasses?.join(", ") || "None"} />
+          <ReadOnlyField label="Name" value={member.fullName} />
+          <ReadOnlyField label="Email" value={member.email} />
+          <ReadOnlyField label="Staff Type" value={staffType === "teacher" ? "Teacher" : "Administrator"} />
+          <ReadOnlyField label="Status" value={member.status} />
         </div>
       </section>
 
@@ -177,45 +158,37 @@ export default function StaffRoles() {
             <button type="button" className="secondary-button" onClick={() => setOpen(false)}>
               Cancel
             </button>
-            <button type="button" className="primary-button" onClick={handleSave}>
-              Save Roles
+            <button type="button" className="primary-button" onClick={handleSave} disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? "Saving..." : "Save Roles"}
             </button>
           </div>
         }
       >
         <div className="form-grid">
           <label className="profile-page__field">
-            <span className="profile-page__label">Primary Role</span>
+            <span className="profile-page__label">Job Title</span>
             <select className="profile-page__input" value={primaryRole} onChange={(event) => setPrimaryRole(event.target.value)}>
-              {roleChoices.map((role) => (
-                <option key={role} value={role}>
-                  {role}
+              {titles.map((title) => (
+                <option key={title} value={title}>
+                  {title}
                 </option>
               ))}
             </select>
           </label>
-
-          <label className="profile-page__field">
-            <span className="profile-page__label">Assigned Classes</span>
-            <textarea
-              className="profile-page__input profile-page__textarea"
-              rows={3}
-              value={assignedClasses}
-              onChange={(event) => setAssignedClasses(event.target.value)}
-              placeholder="Grade 6A, Grade 7B"
-            />
-          </label>
-        </div>
-
-        <div className="staff-roles__options">
-          {secondaryChoices.map((role) => (
-            <label key={role} className="staff-roles__option">
-              <input type="checkbox" checked={additionalRoles.includes(role)} onChange={() => handleToggleRole(role)} />
-              <span>{role}</span>
+          {staffType === "teacher" ? (
+            <label className="profile-page__field">
+              <span className="profile-page__label">Class Teacher Of</span>
+              <select className="profile-page__input" value={classTeacherOf} onChange={(event) => setClassTeacherOf(event.target.value)}>
+                <option value="">None</option>
+                {streams.map((stream) => (
+                  <option key={stream.id} value={stream.display_name}>
+                    {stream.display_name}
+                  </option>
+                ))}
+              </select>
             </label>
-          ))}
+          ) : null}
         </div>
-
         {error ? <div className="staff-form__notice staff-form__notice--error">{error}</div> : null}
       </Modal>
     </div>
