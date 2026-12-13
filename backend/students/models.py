@@ -93,6 +93,9 @@ class Student(BaseModel):
         choices=Status.choices,
         default=Status.ACTIVE,
     )
+    # Admission details the UI collects that have no dedicated column yet
+    # (guardians, medical, transport, fee category, ...). Never put files in here.
+    extra = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["full_name"]
