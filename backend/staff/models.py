@@ -58,6 +58,8 @@ class StaffProfile(BaseModel):
     )
     class_teacher_stream = models.CharField(max_length=20, blank=True, default='—')
     patron_club = models.CharField(max_length=100, blank=True)
+    # Details the UI collects without a dedicated column (national ID, address, qualification, ...)
+    extra = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ['user__name']
