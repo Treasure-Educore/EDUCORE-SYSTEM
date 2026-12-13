@@ -1,6 +1,6 @@
 from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
+from accounts.permissions import IsAdminOrHeadTeacherOrDOS
 
 from .models import Period, TimetableSlot
 from .serializers import (
@@ -32,24 +32,13 @@ class TimetableSlotViewSet(viewsets.ModelViewSet):
 			return TimetableSlotWriteSerializer
 		return TimetableSlotReadSerializer
 
-	def perform_create(self, serializer):
-		serializer.save()
-
-	def create(self, request, *args, **kwargs):
-		try:
-			return super().create(request, *args, **kwargs)
-		except Exception as e:
-			return Response({"detail": str(e)}, status=400)
-
-	def update(self, request, *args, **kwargs):
-		try:
-			return super().update(request, *args, **kwargs)
-		except Exception as e:
-			return Response({"detail": str(e)}, status=400)
+	def get_permissions(self):
+		if self.action in ("list", "retrieve"):
+			return [IsAuthenticated()]
+		return [IsAdminOrHeadTeacherOrDOS()]
 
 
 class PeriodViewSet(viewsets.ReadOnlyModelViewSet):
 	queryset = Period.objects.all()
 	serializer_class = PeriodSerializer
 	permission_classes = [IsAuthenticated]
-
