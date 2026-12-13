@@ -1,14 +1,12 @@
-import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import api, { apiErrorMessage } from "../../api/api";
 import EmptyState from "../../components/EmptyState";
+import LoadingSkeleton from "../../components/LoadingSkeleton";
 import PageHeader from "../../components/PageHeader";
 import { useAuth } from "../../context/AuthContext";
-import { deleteStaffMember, getStaffMemberById, toggleStaffStatus } from "../../data/staff";
-import { canAssignTeacherRoles } from "../../data/teacherPermissions";
-
-function getInitials(firstName, lastName) {
-  return `${firstName?.[0] || ""}${lastName?.[0] || ""}`.toUpperCase() || "S";
-}
+import { canManageStaff } from "../../lib/permissions";
+import { initials, nameParts, primaryRoleOf, staffTypeOf } from "../../lib/staffMapping";
 
 function ReadOnlyField({ label, value }) {
   return (
@@ -23,37 +21,44 @@ export default function StaffDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
   const { role } = useAuth();
-  const [staffMember, setStaffMember] = useState(() => getStaffMemberById(id));
+  const canManage = canManageStaff(role);
 
-  useEffect(() => {
-    setStaffMember(getStaffMemberById(id));
-  }, [id]);
+  const staffQuery = useQuery({ queryKey: ["staff", id], queryFn: () => api.staff.get(id), retry: false });
+  const subjectsQuery = useQuery({ queryKey: ["subjects"], queryFn: api.subjects });
+  const member = staffQuery.data;
 
   function refresh() {
-    setStaffMember(getStaffMemberById(id));
+    queryClient.invalidateQueries({ queryKey: ["staff"] });
+    queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   }
 
-  function handlePrint() {
-    window.print();
+  const toggle = useMutation({
+    mutationFn: () => api.staff.update(id, { status: member.status === "Active" ? "Inactive" : "Active" }),
+    onSuccess: refresh,
+    onError: (error) => window.alert(apiErrorMessage(error)),
+  });
+
+  const remove = useMutation({
+    mutationFn: () => api.staff.remove(id),
+    onSuccess: () => {
+      refresh();
+      navigate("/principal/staff", { replace: true, state: { flash: "Staff record deleted." } });
+    },
+    onError: (error) => window.alert(apiErrorMessage(error)),
+  });
+
+  if (staffQuery.isLoading) {
+    return (
+      <div className="page-stack">
+        <PageHeader title="Staff Profile" subtitle="Loading..." />
+        <LoadingSkeleton rows={3} columns={3} />
+      </div>
+    );
   }
 
-  function handleToggleStatus() {
-    toggleStaffStatus(id);
-    refresh();
-  }
-
-  function handleDelete() {
-    if (!window.confirm("Delete this staff record?")) {
-      return;
-    }
-    deleteStaffMember(id);
-    navigate("/principal/staff", { replace: true, state: { flash: "Staff record deleted." } });
-  }
-
-  const canEditAssignments = canAssignTeacherRoles(role);
-
-  if (!staffMember) {
+  if (staffQuery.isError || !member) {
     return (
       <div className="page-stack">
         <PageHeader
@@ -65,11 +70,15 @@ export default function StaffDetail() {
             </Link>
           }
         />
-        <EmptyState title="Staff record not found" description="Use the staff directory to open an available record." />
+        <EmptyState title="Staff record not found" description={apiErrorMessage(staffQuery.error, "Use the staff directory to open an available record.")} />
       </div>
     );
   }
 
+  const extra = member.extra || {};
+  const { firstName, lastName } = nameParts(member.fullName);
+  const staffType = staffTypeOf(member);
+  const subjectNames = (subjectsQuery.data || []).filter((subject) => member.subjectIds.includes(subject.id)).map((subject) => subject.name);
   const flash = location.state?.flash;
 
   return (
@@ -83,30 +92,36 @@ export default function StaffDetail() {
       </div>
 
       <PageHeader
-        title={`${staffMember.firstName} ${staffMember.lastName}`}
-        subtitle={`Employee ${staffMember.employeeNumber} - ${staffMember.primaryRole}`}
+        title={member.fullName}
+        subtitle={primaryRoleOf(member)}
         action={
           <div className="student-profile__actions">
             <button type="button" className="secondary-button" onClick={() => navigate("/principal/staff")}>
               Back
             </button>
-            <button type="button" className="secondary-button" onClick={handlePrint}>
+            <button type="button" className="secondary-button" onClick={() => window.print()}>
               Print
             </button>
-            <Link to={`/principal/staff/${staffMember.id}/edit`} className="primary-button">
-              Edit
-            </Link>
-            {canEditAssignments ? (
-              <Link to={`/principal/staff/${staffMember.id}/roles`} className="secondary-button">
-                Assign Role
-              </Link>
+            {canManage ? (
+              <>
+                <Link to={`/principal/staff/${member.id}/edit`} className="primary-button">
+                  Edit
+                </Link>
+                <Link to={`/principal/staff/${member.id}/roles`} className="secondary-button">
+                  Assign Role
+                </Link>
+                <button type="button" className="secondary-button" onClick={() => toggle.mutate()} disabled={toggle.isPending}>
+                  {member.status === "Active" ? "Deactivate" : "Activate"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => window.confirm(`Delete ${member.fullName}? Their login account will be removed too.`) && remove.mutate()}
+                >
+                  Delete
+                </button>
+              </>
             ) : null}
-            <button type="button" className="secondary-button" onClick={handleToggleStatus}>
-              {staffMember.status === "active" ? "Deactivate" : "Activate"}
-            </button>
-            <button type="button" className="secondary-button" onClick={handleDelete}>
-              Delete
-            </button>
           </div>
         }
       />
@@ -115,15 +130,15 @@ export default function StaffDetail() {
 
       <section className="student-profile__summary">
         <article className="student-profile__summary-card">
-          <strong>{staffMember.status}</strong>
+          <strong>{member.status}</strong>
           <span>Status</span>
         </article>
         <article className="student-profile__summary-card">
-          <strong>{staffMember.department || "Unassigned"}</strong>
+          <strong>{member.department || "Unassigned"}</strong>
           <span>Department</span>
         </article>
         <article className="student-profile__summary-card">
-          <strong>{staffMember.staffType === "teacher" ? "Teaching Staff" : "Administrator"}</strong>
+          <strong>{staffType === "teacher" ? "Teaching Staff" : "Administrator"}</strong>
           <span>Staff Type</span>
         </article>
       </section>
@@ -131,42 +146,39 @@ export default function StaffDetail() {
       <section className="student-profile__content">
         <div className="profile-panel__photo">
           <div className="profile-photo" aria-hidden="true">
-            {staffMember.profilePhoto ? <img src={staffMember.profilePhoto} alt={`${staffMember.firstName} ${staffMember.lastName}`} /> : getInitials(staffMember.firstName, staffMember.lastName)}
+            {extra.profilePhoto ? <img src={extra.profilePhoto} alt={member.fullName} /> : initials(member.fullName)}
           </div>
           <span>Profile Photo</span>
         </div>
 
         <div className="profile-grid">
-          <ReadOnlyField label="Employee Number" value={staffMember.employeeNumber} />
-          <ReadOnlyField label="First Name" value={staffMember.firstName} />
-          <ReadOnlyField label="Last Name" value={staffMember.lastName} />
-          <ReadOnlyField label="Gender" value={staffMember.gender} />
-          <ReadOnlyField label="Date of Birth" value={staffMember.dateOfBirth} />
-          <ReadOnlyField label="National ID" value={staffMember.nationalId} />
-          <ReadOnlyField label="Phone Number" value={staffMember.phoneNumber} />
-          <ReadOnlyField label="Email" value={staffMember.email} />
-          <ReadOnlyField label="Address" value={staffMember.address} />
-          <ReadOnlyField label="Date of Employment" value={staffMember.dateOfEmployment} />
+          <ReadOnlyField label="First Name" value={firstName} />
+          <ReadOnlyField label="Last Name" value={lastName} />
+          <ReadOnlyField label="Gender" value={member.gender} />
+          <ReadOnlyField label="Date of Birth" value={extra.dateOfBirth} />
+          <ReadOnlyField label="National ID" value={extra.nationalId} />
+          <ReadOnlyField label="Phone Number" value={member.phone} />
+          <ReadOnlyField label="Email" value={member.email} />
+          <ReadOnlyField label="Address" value={extra.address} />
+          <ReadOnlyField label="Date of Employment" value={extra.dateOfEmployment} />
         </div>
 
         <div className="profile-grid">
-          <ReadOnlyField label="Primary Role" value={staffMember.primaryRole} />
-          <ReadOnlyField label="Additional Roles" value={staffMember.additionalRoles?.join(", ") || "None"} />
-          <ReadOnlyField label="Department" value={staffMember.department} />
-          <ReadOnlyField label="Qualification" value={staffMember.qualification} />
-          <ReadOnlyField label="Class Assigned" value={staffMember.classAssigned || "Not assigned"} />
-          <ReadOnlyField label="Status" value={staffMember.status} />
+          <ReadOnlyField label="Job Title" value={primaryRoleOf(member)} />
+          <ReadOnlyField label="Additional Roles" value={(extra.additionalRoles || []).join(", ") || "None"} />
+          <ReadOnlyField label="Department" value={member.department} />
+          <ReadOnlyField label="Qualification" value={extra.qualification} />
+          <ReadOnlyField label="Class Teacher Of" value={member.classTeacher && member.classTeacher !== "—" ? member.classTeacher : "Not assigned"} />
+          <ReadOnlyField label="Status" value={member.status} />
         </div>
 
-        {staffMember.staffType === "teacher" ? (
+        {staffType === "teacher" ? (
           <div className="profile-grid">
-            <ReadOnlyField label="Subjects Taught" value={staffMember.subjectsTaught?.join(", ") || "Not available"} />
-            <ReadOnlyField label="Assigned Classes" value={staffMember.assignedClasses?.join(", ") || "Not assigned"} />
+            <ReadOnlyField label="Subjects Taught" value={subjectNames.join(", ") || "None assigned"} />
           </div>
         ) : (
           <div className="profile-grid">
-            <ReadOnlyField label="Position" value={staffMember.position} />
-            <ReadOnlyField label="Staff Category" value="Administrator" />
+            <ReadOnlyField label="Position" value={extra.position} />
           </div>
         )}
       </section>
