@@ -1,38 +1,32 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import api, { apiErrorMessage } from "../../api/api";
 import EmptyState from "../../components/EmptyState";
 import LoadingSkeleton from "../../components/LoadingSkeleton";
 import PrincipalChartCard from "../../components/principal/PrincipalChartCard";
 import PrincipalStatCard from "../../components/principal/PrincipalStatCard";
 import { useAuth } from "../../context/AuthContext";
-import {
-  principalActivities,
-  principalAnnouncements,
-  principalAttendance,
-  principalEnrollment,
-  principalPerformance,
-  principalRecentStudents,
-  principalStats,
-} from "../../data/principalDashboard";
+import { countBy, recentStudents } from "../../lib/dashboardView";
 import { principalDashboardShortcuts } from "../../data/principalNavigation";
+
+const accents = ["blue", "emerald", "gold", "violet"];
 
 export default function Overview() {
   const { role } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const dashboard = useQuery({ queryKey: ["dashboard"], queryFn: api.dashboard });
+  const students = useQuery({ queryKey: ["students"], queryFn: () => api.students.list() });
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setLoading(false);
-    }, 650);
+  const metrics = dashboard.data?.metrics || [];
+  const announcements = dashboard.data?.announcements || [];
+  const studentList = students.data || [];
+  const byClass = countBy(studentList, (student) => String(student.stream || "").split(" ")[0]).sort((a, b) => a.label.localeCompare(b.label));
+  const byStatus = countBy(studentList, (student) => student.status);
+  const recent = recentStudents(studentList, 6);
 
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  if (error) {
+  if (dashboard.isError) {
     return (
       <div className="principal-page">
-        <EmptyState title="Unable to load principal overview" description={error} />
+        <EmptyState title="Unable to load the overview" description={apiErrorMessage(dashboard.error)} />
       </div>
     );
   }
@@ -41,42 +35,36 @@ export default function Overview() {
     <div className="principal-page">
       <section className="principal-hero">
         <div>
-          <p className="principal-hero__eyebrow">Principal Super Administration</p>
+          <p className="principal-hero__eyebrow">School Administration</p>
           <h2>School-wide operations at a glance</h2>
           <p className="principal-hero__copy">
-            Monitor every department, every report, and every key metric from one central command center.
+            Monitor learners, staff, classes and announcements from one central place.
           </p>
         </div>
         <div className="principal-hero__panel">
           <strong>System status</strong>
-          <span>All core modules are operational</span>
+          <span>Connected to the school database</span>
         </div>
       </section>
 
       <section className="principal-stat-grid">
-        {loading ? <LoadingSkeleton rows={2} columns={3} /> : principalStats.map((stat) => <PrincipalStatCard key={stat.title} {...stat} />)}
+        {dashboard.isLoading ? (
+          <LoadingSkeleton rows={2} columns={3} />
+        ) : (
+          metrics.map((metric, index) => (
+            <PrincipalStatCard
+              key={metric.label}
+              title={metric.label}
+              value={typeof metric.value === "number" ? metric.value.toLocaleString() : metric.value}
+              delta={metric.trend}
+              note=""
+              accent={accents[index % accents.length]}
+            />
+          ))
+        )}
       </section>
 
       <section className="principal-grid">
-        <article className="principal-card">
-          <div className="principal-card__header">
-            <div>
-              <h3>Recent Activity</h3>
-              <p>Latest school movements and updates.</p>
-            </div>
-          </div>
-
-          <div className="principal-activity-list">
-            {principalActivities.map((activity) => (
-              <div className="principal-activity-item" key={activity.title}>
-                <strong>{activity.title}</strong>
-                <p>{activity.detail}</p>
-                <span>{activity.time}</span>
-              </div>
-            ))}
-          </div>
-        </article>
-
         <article className="principal-card">
           <div className="principal-card__header">
             <div>
@@ -84,15 +72,42 @@ export default function Overview() {
               <p>Communication broadcast across the school.</p>
             </div>
           </div>
-
           <div className="principal-announcement-list">
-            {principalAnnouncements.map((announcement) => (
-              <div className="principal-announcement-item" key={announcement.title}>
-                <strong>{announcement.title}</strong>
-                <p>{announcement.detail}</p>
-              </div>
-            ))}
+            {announcements.length === 0 ? (
+              <p>No announcements yet.</p>
+            ) : (
+              announcements.map((announcement) => (
+                <div className="principal-announcement-item" key={announcement.id || announcement.title}>
+                  <strong>{announcement.title}</strong>
+                  <p>{announcement.message || announcement.content}</p>
+                </div>
+              ))
+            )}
           </div>
+        </article>
+
+        <article className="principal-card">
+          <div className="principal-card__header">
+            <div>
+              <h3>Recently Registered Students</h3>
+              <p>Fresh admissions to the school register.</p>
+            </div>
+          </div>
+          {students.isLoading ? (
+            <LoadingSkeleton rows={2} columns={3} />
+          ) : recent.length === 0 ? (
+            <p>No students registered yet.</p>
+          ) : (
+            <div className="principal-student-strip">
+              {recent.map((student) => (
+                <div className="principal-student-chip" key={student.id}>
+                  <strong>{student.fullName}</strong>
+                  <span>{student.studentNumber}</span>
+                  <small>{student.stream || "Unassigned"}</small>
+                </div>
+              ))}
+            </div>
+          )}
         </article>
       </section>
 
@@ -108,31 +123,11 @@ export default function Overview() {
         ))}
       </section>
 
-      <section className="principal-analytics">
-        <PrincipalChartCard title="Student Enrollment Trends" subtitle="Year-over-year enrollment growth" type="line" data={principalEnrollment} />
-        <PrincipalChartCard title="Attendance Trends" subtitle="Weekly attendance stability" type="bar" data={principalAttendance} />
-        <PrincipalChartCard title="Academic Performance Summary" subtitle="High-level results distribution" type="donut" data={principalPerformance} />
-      </section>
-
-      {!loading ? (
-        <article className="principal-card">
-          <div className="principal-card__header">
-            <div>
-              <h3>Recently Registered Students</h3>
-              <p>Fresh admissions to the school register.</p>
-            </div>
-          </div>
-
-          <div className="principal-student-strip">
-            {principalRecentStudents.map((student) => (
-              <div className="principal-student-chip" key={student.id}>
-                <strong>{student.name}</strong>
-                <span>{student.id}</span>
-                <small>{student.className}</small>
-              </div>
-            ))}
-          </div>
-        </article>
+      {studentList.length > 0 ? (
+        <section className="principal-analytics">
+          <PrincipalChartCard title="Students by Class" subtitle="Current enrolment per class level" type="bar" data={byClass} />
+          <PrincipalChartCard title="Students by Status" subtitle="Active and inactive learners" type="donut" data={byStatus} />
+        </section>
       ) : null}
     </div>
   );
