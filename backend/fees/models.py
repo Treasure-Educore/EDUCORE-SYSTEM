@@ -1,6 +1,8 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from core.base_model import BaseModel
@@ -106,7 +108,35 @@ class Bursary(BaseModel):
         return f"{self.sponsor} - {self.student}: {self.amount}"
 
 
-@receiver(post_save, sender=Payment)
+class Expense(BaseModel):
+    CATEGORIES = [
+        ("salaries", "Salaries"),
+        ("utilities", "Utilities"),
+        ("supplies", "Supplies"),
+        ("maintenance", "Maintenance"),
+        ("transport", "Transport"),
+        ("other", "Other"),
+    ]
+
+    category = models.CharField(max_length=20, choices=CATEGORIES, default="other")
+    description = models.CharField(max_length=300)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    date = models.DateField()
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+    )
+
+    class Meta:
+        ordering = ["-date", "-created_at"]
+
+    def __str__(self):
+        return f"{self.category}: {self.amount} on {self.date}"
+
+
+@receiver([post_save, post_delete], sender=Payment)
 def rebuild_fee_balance(sender, instance, **kwargs):
     fee_structure = instance.fee_structure
     student = instance.student
@@ -116,7 +146,7 @@ def rebuild_fee_balance(sender, instance, **kwargs):
         )["total"]
         or 0
     )
-    outstanding = max(0, fee_structure.amount_expected - total_paid)
+    outstanding = max(Decimal("0"), fee_structure.amount_expected - total_paid)
     FeeBalance.objects.update_or_create(
         student=student,
         fee_structure=fee_structure,
