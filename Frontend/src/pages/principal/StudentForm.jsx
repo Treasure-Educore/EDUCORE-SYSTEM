@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import api, { apiErrorMessage } from "../../api/api";
+import { canRegisterStudents } from "../../lib/permissions";
+import { detailToRecord, draftToPayload, splitStreamName } from "../../lib/studentMapping";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import EmptyState from "../../components/EmptyState";
 import FormInput from "../../components/FormInput";
@@ -25,9 +29,7 @@ import {
   yesNoOptions,
   readDocumentFiles,
 } from "../../data/studentAdmission";
-import { getStudentProfile, loadStudentProfiles, upsertStudentProfile } from "../../data/studentProfiles";
 
-const ADMIN_ROLE = "non-teaching-staff";
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -259,10 +261,19 @@ export default function StudentForm({ mode = "create" }) {
   const navigate = useNavigate();
   const { studentId } = useParams();
   const { role } = useAuth();
-  const canManageStudents = role === ADMIN_ROLE;
+  const canManageStudents = canRegisterStudents(role);
+  const queryClient = useQueryClient();
   const isEditMode = mode === "edit";
 
-  const existingStudent = useMemo(() => (isEditMode ? getStudentProfile(studentId) : null), [isEditMode, studentId]);
+  const studentQuery = useQuery({
+    queryKey: ["student", studentId],
+    queryFn: () => api.students.get(studentId),
+    enabled: isEditMode && canManageStudents,
+    retry: false,
+  });
+  const streamsQuery = useQuery({ queryKey: ["streams"], queryFn: api.streams, enabled: canManageStudents });
+  const dormitoriesQuery = useQuery({ queryKey: ["dormitories"], queryFn: api.dormitories, enabled: canManageStudents });
+  const existingStudent = useMemo(() => detailToRecord(studentQuery.data), [studentQuery.data]);
   const draftKey = existingStudent?.id || studentId || "new";
 
   const [draft, setDraft] = useState(() => createEmptyStudentAdmission(existingStudent));
@@ -293,16 +304,6 @@ export default function StudentForm({ mode = "create" }) {
     const savedDraft = loadSavedStudentAdmissionDraft(draftKey);
     const baseRecord = savedDraft || existingStudent || null;
     const nextDraft = createEmptyStudentAdmission(baseRecord);
-    const students = loadStudentProfiles();
-
-    if (!nextDraft.admissionNumber) {
-      nextDraft.admissionNumber = getNextAdmissionNumber(students, nextDraft.academic.academicYear);
-    }
-
-    if (!nextDraft.studentNumber) {
-      nextDraft.studentNumber = getNextStudentNumber(students, nextDraft.academic.academicYear);
-    }
-
     setDraft(nextDraft);
     setNotice(savedDraft ? { type: "success", message: "A saved draft was restored for this registration." } : null);
   }, [canManageStudents, draftKey, existingStudent, isEditMode]);
@@ -316,8 +317,17 @@ export default function StudentForm({ mode = "create" }) {
       <div className="principal-page">
         <EmptyState
           title="Access denied"
-          description="Only administrators can create or edit student registrations."
+          description="Only the principal, head teacher and administrators can create or edit student registrations."
         />
+      </div>
+    );
+  }
+
+  if (isEditMode && studentQuery.isLoading) {
+    return (
+      <div className="principal-page">
+        <PageHeader title="Edit Student Registration" subtitle="Loading the student record..." />
+        <LoadingSkeleton rows={4} columns={3} />
       </div>
     );
   }
@@ -383,7 +393,7 @@ export default function StudentForm({ mode = "create" }) {
   }
 
   function validateCurrentStep(stepKey) {
-    const nextErrors = validateStudentAdmissionDraft(draft, loadStudentProfiles(), existingStudent?.id);
+    const nextErrors = validateStudentAdmissionDraft(draft, [], existingStudent?.id);
     setErrors(nextErrors);
     return countStepErrors(getStepErrors(nextErrors, stepKey)) === 0;
   }
@@ -413,9 +423,9 @@ export default function StudentForm({ mode = "create" }) {
     }
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
-    const nextErrors = validateStudentAdmissionDraft(draft, loadStudentProfiles(), existingStudent?.id);
+    const nextErrors = validateStudentAdmissionDraft(draft, [], existingStudent?.id);
     setErrors(nextErrors);
 
     if (countStepErrors(nextErrors) > 0) {
@@ -427,16 +437,24 @@ export default function StudentForm({ mode = "create" }) {
       return;
     }
 
+    if (!draft.academic.streamId) {
+      setActiveStepIndex(studentAdmissionSteps.findIndex((step) => step.key === "academic"));
+      setErrors((current) => ({ ...current, academic: { ...current.academic, className: "Please choose a class." } }));
+      setNotice({ type: "error", message: "Please choose the student's class." });
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const students = loadStudentProfiles();
-      const record = buildStudentAdmissionRecord(draft, students, existingStudent);
-      const saved = upsertStudentProfile(record, existingStudent);
+      const payload = draftToPayload(draft, { streams: streamsQuery.data || [], dormitories: dormitoriesQuery.data || [] });
+      const saved = isEditMode ? await api.students.update(existingStudent.id, payload) : await api.students.create(payload);
       clearStudentAdmissionDraft(draftKey);
-      setNotice({ type: "success", message: "Student registration submitted successfully." });
-      navigate(`/students/${saved.id}`, { replace: true, state: { flash: "Student registration submitted successfully." } });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
+      queryClient.invalidateQueries({ queryKey: ["student", saved.id] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      navigate(`/students/${saved.id}`, { replace: true });
     } catch (error) {
-      setNotice({ type: "error", message: error.message || "Unable to save the registration." });
+      setNotice({ type: "error", message: apiErrorMessage(error, "Unable to save the registration.") });
     } finally {
       setSubmitting(false);
     }
@@ -474,11 +492,11 @@ export default function StudentForm({ mode = "create" }) {
         <div className="student-form__hero-meta">
           <div>
             <span>Admission Number</span>
-            <strong>{draft.admissionNumber || "Auto-generated"}</strong>
+            <strong>{draft.admissionNumber || "Not set"}</strong>
           </div>
           <div>
             <span>Student Number</span>
-            <strong>{draft.studentNumber || "Auto-generated"}</strong>
+            <strong>{draft.studentNumber || "Assigned on save"}</strong>
           </div>
           <div>
             <span>Current Step</span>
@@ -534,7 +552,7 @@ export default function StudentForm({ mode = "create" }) {
               <FormInput label="Nationality" value={draft.personal.nationality} onChange={(event) => updateField(["personal", "nationality"], event.target.value)} />
               <FormInput label="Religion" value={draft.personal.religion} onChange={(event) => updateField(["personal", "religion"], event.target.value)} />
               <FormInput label="Birth Certificate Number / National ID" value={draft.personal.birthCertificateNumber} onChange={(event) => updateField(["personal", "birthCertificateNumber"], event.target.value)} error={stepErrors.birthCertificateNumber} />
-              <FormInput label="Admission Number" value={draft.admissionNumber} readOnly />
+              <FormInput label="Admission Number (optional)" value={draft.admissionNumber} onChange={(event) => updateField(["admissionNumber"], event.target.value)} />
               <FormInput label="Student Number" value={draft.studentNumber} readOnly />
               <FormInput label="Phone Number" value={draft.personal.phoneNumber} onChange={(event) => updateField(["personal", "phoneNumber"], event.target.value)} />
               <FormInput label="Current Address" value={draft.personal.address} onChange={(event) => updateField(["personal", "address"], event.target.value)} />
@@ -571,10 +589,51 @@ export default function StudentForm({ mode = "create" }) {
             <div className="form-grid">
               <FormInput label="Admission Date" type="date" value={draft.academic.admissionDate} onChange={(event) => updateField(["academic", "admissionDate"], event.target.value)} error={stepErrors.admissionDate} />
               <FormInput label="Academic Year" value={draft.academic.academicYear} onChange={(event) => updateField(["academic", "academicYear"], event.target.value)} error={stepErrors.academicYear} />
-              <FormInput label="Class" value={draft.academic.className} onChange={(event) => updateField(["academic", "className"], event.target.value)} error={stepErrors.className} />
-              <FormInput label="Stream" value={draft.academic.stream} onChange={(event) => updateField(["academic", "stream"], event.target.value)} />
+              <label className="profile-page__field">
+                <span className="profile-page__label">Class</span>
+                <select
+                  className="profile-page__input"
+                  value={draft.academic.streamId || ""}
+                  onChange={(event) => {
+                    const chosen = (streamsQuery.data || []).find((item) => item.id === event.target.value);
+                    const { className, stream } = splitStreamName(chosen?.display_name);
+                    setDraft((current) => ({
+                      ...current,
+                      academic: { ...current.academic, streamId: event.target.value, className, stream },
+                    }));
+                  }}
+                >
+                  <option value="">Select class</option>
+                  {(streamsQuery.data || []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.display_name}
+                    </option>
+                  ))}
+                </select>
+                {stepErrors.className ? <small className="form-field__error">{stepErrors.className}</small> : null}
+              </label>
               <FormInput label="Previous School" value={draft.academic.previousSchool} onChange={(event) => updateField(["academic", "previousSchool"], event.target.value)} />
-              <FormInput label="House" value={draft.academic.house} onChange={(event) => updateField(["academic", "house"], event.target.value)} />
+              <label className="profile-page__field">
+                <span className="profile-page__label">House / Dormitory</span>
+                <select
+                  className="profile-page__input"
+                  value={draft.academic.dormitoryId || ""}
+                  onChange={(event) => {
+                    const chosen = (dormitoriesQuery.data || []).find((item) => item.id === event.target.value);
+                    setDraft((current) => ({
+                      ...current,
+                      academic: { ...current.academic, dormitoryId: event.target.value, house: chosen?.name || "" },
+                    }));
+                  }}
+                >
+                  <option value="">None</option>
+                  {(dormitoriesQuery.data || []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="profile-page__field">
                 <span className="profile-page__label">Boarding Status</span>
                 <select className="profile-page__input" value={draft.academic.boardingStatus} onChange={(event) => updateField(["academic", "boardingStatus"], event.target.value)}>
