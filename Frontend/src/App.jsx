@@ -24,7 +24,21 @@ import StaffRoles from "./pages/principal/StaffRoles";
 import Departments from "./pages/principal/Departments";
 import StudentForm from "./pages/principal/StudentForm";
 import StudentProfile from "./pages/StudentProfile";
+import Subjects from "./pages/Subjects";
+import Announcements from "./pages/Announcements";
 import { principalModulePages } from "./data/principalModules";
+
+const realModulePaths = [
+  "students/registration",
+  "students/list",
+  "students/profiles",
+  "teachers/list",
+  "teachers/departments",
+  "academics/classes",
+  "academics/subjects",
+  "attendance/student",
+  "communication/announcements",
+];
 
 export default function App() {
   return (
@@ -44,7 +58,15 @@ export default function App() {
           <Route path="departments" element={<Departments />} />
           <Route path="students/registration" element={<StudentForm mode="create" />} />
           <Route path="students/registration/:studentId/edit" element={<StudentForm mode="edit" />} />
-          {principalModulePages.filter((page) => page.path !== "students/registration").map((page) => (
+          <Route path="students/list" element={<Students />} />
+          <Route path="students/profiles" element={<Students />} />
+          <Route path="teachers/list" element={<Teachers />} />
+          <Route path="teachers/departments" element={<Departments />} />
+          <Route path="academics/classes" element={<Classes />} />
+          <Route path="academics/subjects" element={<Subjects />} />
+          <Route path="attendance/student" element={<Attendance />} />
+          <Route path="communication/announcements" element={<Announcements />} />
+          {principalModulePages.filter((page) => !realModulePaths.includes(page.path)).map((page) => (
             <Route key={page.path} path={page.path} element={<ModulePage meta={page} />} />
           ))}
           <Route path="*" element={<Navigate to="overview" replace />} />
@@ -58,6 +80,8 @@ export default function App() {
           <Route path="teachers" element={<Teachers />} />
           <Route path="classes" element={<Classes />} />
           <Route path="attendance" element={<Attendance />} />
+          <Route path="subjects" element={<Subjects />} />
+          <Route path="announcements" element={<Announcements />} />
           <Route path="exams" element={<Exams />} />
           <Route path="library" element={<Library />} />
           <Route path="reports" element={<Reports />} />

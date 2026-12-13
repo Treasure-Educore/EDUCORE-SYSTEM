@@ -6,7 +6,7 @@ import LoadingSkeleton from "../../components/LoadingSkeleton";
 import PageHeader from "../../components/PageHeader";
 import { useAuth } from "../../context/AuthContext";
 import { canManageStaff } from "../../lib/permissions";
-import { initials, nameParts, primaryRoleOf, staffTypeOf } from "../../lib/staffMapping";
+import { initials, nameParts, primaryRoleOf, staffTypeOf } from "../.../lib/staffMapping";
 
 function ReadOnlyField({ label, value }) {
   return (

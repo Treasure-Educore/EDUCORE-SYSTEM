@@ -5,7 +5,7 @@ import DataTable from "../components/DataTable";
 import EmptyState from "../components/EmptyState";
 import PageHeader from "../components/PageHeader";
 import { useAuth } from "../context/AuthContext";
-import { staffTypeOf } from "../lib/staffMapping";
+import { staffTypeOf } from ".../lib/staffMapping";
 
 const allowed = ["principal", "head-teacher", "dos", "non-teaching-staff"];
 

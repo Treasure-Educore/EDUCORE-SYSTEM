@@ -3,7 +3,7 @@ import api from "../../api/api";
 import EmptyState from "../../components/EmptyState";
 import LoadingSkeleton from "../../components/LoadingSkeleton";
 import PageHeader from "../../components/PageHeader";
-import { primaryRoleOf } from "../../lib/staffMapping";
+import { primaryRoleOf } from "../.../lib/staffMapping";
 
 export default function Departments() {
   const departmentsQuery = useQuery({ queryKey: ["departments"], queryFn: api.departments });

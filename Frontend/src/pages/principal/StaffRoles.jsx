@@ -9,7 +9,7 @@ import PageHeader from "../../components/PageHeader";
 import { useAuth } from "../../context/AuthContext";
 import { useParams } from "react-router-dom";
 import { canManageStaff } from "../../lib/permissions";
-import { administrativeTitles, backendRoleLabel, primaryRoleOf, staffTypeOf, teacherTitles, titleToBackendRole } from "../../lib/staffMapping";
+import { administrativeTitles, backendRoleLabel, primaryRoleOf, staffTypeOf, teacherTitles, titleToBackendRole } from "../.../lib/staffMapping";
 
 function ReadOnlyField({ label, value }) {
   return (
