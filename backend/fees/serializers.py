@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from students.models import Student
 
-from .models import Bursary, FeeBalance, FeeStructure, Payment
+from .models import Bursary, Expense, FeeBalance, FeeStructure, Payment
 
 
 def decimal_to_number(value):
@@ -122,3 +122,58 @@ class BursarySerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         )
+
+
+class FeeStructureSerializer(serializers.ModelSerializer):
+    streamName = serializers.CharField(source="stream.display_name", read_only=True)
+    termName = serializers.CharField(source="term.name", read_only=True)
+
+    class Meta:
+        model = FeeStructure
+        fields = (
+            "id",
+            "stream",
+            "streamName",
+            "term",
+            "termName",
+            "amount_expected",
+            "description",
+        )
+
+    def validate_amount_expected(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Amount must be greater than 0.")
+        return value
+
+
+class PaymentSerializer(serializers.ModelSerializer):
+    studentNumber = serializers.CharField(source="student.student_number", read_only=True)
+    studentName = serializers.CharField(source="student.full_name", read_only=True)
+    receivedBy = serializers.CharField(source="received_by.name", read_only=True, default="")
+
+    class Meta:
+        model = Payment
+        fields = (
+            "id",
+            "studentNumber",
+            "studentName",
+            "amount",
+            "payment_date",
+            "method",
+            "reference_number",
+            "receivedBy",
+            "notes",
+        )
+
+
+class ExpenseSerializer(serializers.ModelSerializer):
+    recordedBy = serializers.CharField(source="recorded_by.name", read_only=True, default="")
+
+    class Meta:
+        model = Expense
+        fields = ("id", "category", "description", "amount", "date", "recordedBy")
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Amount must be greater than 0.")
+        return value
