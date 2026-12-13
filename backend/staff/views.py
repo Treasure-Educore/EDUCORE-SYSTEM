@@ -10,6 +10,7 @@ from .serializers import (
     DepartmentSerializer,
     SubjectSerializer,
     StaffListSerializer,
+    StaffDetailSerializer,
     StaffCreateSerializer,
     StaffUpdateSerializer,
 )
@@ -51,6 +52,8 @@ class StaffViewSet(viewsets.ModelViewSet):
             return StaffCreateSerializer
         elif self.action in ['update', 'partial_update']:
             return StaffUpdateSerializer
+        elif self.action == 'retrieve':
+            return StaffDetailSerializer
         else:
             return StaffListSerializer
 
@@ -68,3 +71,24 @@ class StaffViewSet(viewsets.ModelViewSet):
         # Return the created object serialized with StaffListSerializer
         return_serializer = StaffListSerializer(staff_profile)
         return Response(return_serializer.data, status=status.HTTP_201_CREATED)
+
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        instance.refresh_from_db()
+        return Response(StaffDetailSerializer(instance).data)
+
+    def destroy(self, request, *args, **kwargs):
+        """Remove the staff record together with the login account."""
+        instance = self.get_object()
+        if instance.user_id == request.user.id:
+            return Response(
+                {'detail': 'You cannot delete your own account.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        instance.user.delete()  # cascades to the StaffProfile
+        return Response(status=status.HTTP_204_NO_CONTENT)
