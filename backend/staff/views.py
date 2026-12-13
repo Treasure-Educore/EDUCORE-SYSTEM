@@ -1,5 +1,5 @@
 from rest_framework import viewsets, status
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter, OrderingFilter
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
@@ -16,17 +16,17 @@ from .serializers import (
 
 
 class SubjectViewSet(viewsets.ReadOnlyModelViewSet):
-    """GET /api/subjects/ - list all subjects (id + name), no auth required for seeding dropdowns"""
+    """GET /api/subjects/ - list all subjects (id + name)"""
     queryset = Subject.objects.all()
     serializer_class = SubjectSerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
 
 class DepartmentViewSet(viewsets.ReadOnlyModelViewSet):
     """GET /api/departments/ - list all departments with subjects"""
     queryset = Department.objects.prefetch_related('subjects').all()
     serializer_class = DepartmentSerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
 
 class StaffViewSet(viewsets.ModelViewSet):
@@ -68,4 +68,3 @@ class StaffViewSet(viewsets.ModelViewSet):
         # Return the created object serialized with StaffListSerializer
         return_serializer = StaffListSerializer(staff_profile)
         return Response(return_serializer.data, status=status.HTTP_201_CREATED)
-
