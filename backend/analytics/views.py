@@ -9,6 +9,30 @@ from announcements.models import Announcement
 from staff.models import StaffProfile
 
 
+def _fee_collection_percent(term):
+    from fees.services import term_fee_totals
+
+    totals = term_fee_totals(term)
+    if not totals["expected"]:
+        return 0
+    return round(float(totals["collected"]) / float(totals["expected"]) * 100)
+
+
+def _attendance_percent(stream_ids):
+    """Present + late share of attendance records for the given streams, last 30 days."""
+    from datetime import timedelta
+
+    from attendance.models import AttendanceRecord
+
+    since = timezone.localdate() - timedelta(days=30)
+    records = AttendanceRecord.objects.filter(stream__in=list(stream_ids), date__gte=since)
+    total = records.count()
+    if not total:
+        return "—"
+    attended = records.exclude(status="absent").count()
+    return f"{round(attended / total * 100)}%"
+
+
 @api_view(["GET"])
 def dashboard(request):
     """
@@ -72,25 +96,7 @@ class DashboardView(generics.RetrieveAPIView):
             on_leave = StaffProfile.objects.filter(status="On Leave").count() if StaffProfile else 0
             active_streams = Stream.objects.count() if Stream else 0
 
-            # Fee collection rate (best-effort; fees app may be incomplete)
-            fee_pct = 0
-            try:
-                from fees.models import FeeStructure, Payment
-
-                if current_term:
-                    expected = (
-                        FeeStructure.objects.filter(term=current_term).aggregate(t=models.Sum("amount_expected"))["t"]
-                        or 0
-                    )
-                    collected = (
-                        Payment.objects.filter(fee_structure__term=current_term).aggregate(t=models.Sum("amount"))["t"]
-                        or 0
-                    )
-                    fee_pct = round(float(collected) / float(expected) * 100) if expected else 0
-                else:
-                    fee_pct = 0
-            except Exception:
-                fee_pct = 0
+            fee_pct = _fee_collection_percent(current_term)
 
             new_students = (
                 Student.objects.filter(year_of_entry=str(timezone.now().year)).count() if Student else 0
@@ -99,7 +105,7 @@ class DashboardView(generics.RetrieveAPIView):
                 {"label": "Total Students", "value": total_students, "trend": f"+{new_students} this year"},
                 {"label": "Total Staff", "value": total_staff, "trend": f"{on_leave} on leave"},
                 {"label": "Active Classes", "value": active_streams, "trend": "All active"},
-                {"label": "Fee Collection", "value": f"{fee_pct}%", "trend": "+5% vs last term"},
+                {"label": "Fee Collection", "value": f"{fee_pct}%", "trend": "Current term"},
             ]
 
         # Director of Studies
@@ -144,34 +150,20 @@ class DashboardView(generics.RetrieveAPIView):
 
         # Bursar
         elif role == "bursar":
-            try:
-                from fees.models import Payment, FeeStructure, FeeBalance, Bursary
+            from fees.models import Bursary
+            from fees.services import expenses_this_month, term_fee_totals
 
-                if current_term:
-                    total_expected = (
-                        FeeStructure.objects.filter(term=current_term).aggregate(t=models.Sum("amount_expected"))["t"]
-                        or 0
-                    )
-                    total_collected = (
-                        Payment.objects.filter(fee_structure__term=current_term).aggregate(t=models.Sum("amount"))["t"]
-                        or 0
-                    )
-                    total_outstanding = max(0, float(total_expected) - float(total_collected))
-                    pending_count = FeeBalance.objects.filter(fee_structure__term=current_term, outstanding__gt=0).count()
-                    active_bursaries = Bursary.objects.filter(term=current_term, is_active=True).count()
-                    new_bursaries = Bursary.objects.filter(term=current_term, is_active=True).count()
-                else:
-                    total_collected = total_outstanding = total_expected = 0
-                    pending_count = active_bursaries = new_bursaries = 0
-            except Exception:
-                total_collected = total_outstanding = total_expected = 0
-                pending_count = active_bursaries = new_bursaries = 0
-
+            totals = term_fee_totals(current_term)
+            active_bursaries = (
+                Bursary.objects.filter(term=current_term, is_active=True).count()
+                if current_term
+                else 0
+            )
             metrics = [
-                {"label": "Total Collected", "value": f"UGX {int(total_collected):,}", "trend": "+15% vs last term"},
-                {"label": "Pending Fees", "value": f"UGX {int(total_outstanding):,}", "trend": f"{pending_count} students"},
-                {"label": "Active Bursaries", "value": active_bursaries, "trend": f"{new_bursaries} new this term"},
-                {"label": "Fee Collection", "value": f"{round(float(total_collected)/max(float(total_expected),1)*100)}%", "trend": "This term"},
+                {"label": "Total Collected", "value": f"UGX {int(totals['collected']):,}", "trend": "Current term"},
+                {"label": "Pending Fees", "value": f"UGX {int(totals['outstanding']):,}", "trend": f"{totals['pending']} students"},
+                {"label": "Monthly Expenses", "value": f"UGX {int(expenses_this_month()):,}", "trend": "This month"},
+                {"label": "Active Bursaries", "value": active_bursaries, "trend": "This term"},
             ]
 
         # Teacher
@@ -196,7 +188,7 @@ class DashboardView(generics.RetrieveAPIView):
                 {"label": "My Classes", "value": my_class_count, "trend": "Active streams"},
                 {"label": "Total Students", "value": my_students, "trend": "Across my classes"},
                 {"label": "Marks Status", "value": marks_status, "trend": "Current term"},
-                {"label": "Avg Attendance", "value": "—", "trend": "Day 5"},
+                {"label": "Avg Attendance", "value": _attendance_percent(my_stream_ids), "trend": "Last 30 days"},
             ]
 
         else:
@@ -246,23 +238,7 @@ class AnalyticsSummaryView(generics.RetrieveAPIView):
                 or 0
             )
 
-        # Fee collection % (best-effort)
-        fee_pct = None
-        try:
-            from fees.models import FeeStructure, Payment
-
-            if current_term:
-                expected = (
-                    FeeStructure.objects.filter(term=current_term).aggregate(t=models.Sum("amount_expected"))["t"]
-                    or 0
-                )
-                collected = (
-                    Payment.objects.filter(fee_structure__term=current_term).aggregate(t=models.Sum("amount"))["t"]
-                    or 0
-                )
-                fee_pct = round(float(collected) / float(expected) * 100) if expected else 0
-        except Exception:
-            fee_pct = None
+        fee_pct = _fee_collection_percent(current_term) if current_term else None
 
         return Response(
             {
@@ -273,4 +249,3 @@ class AnalyticsSummaryView(generics.RetrieveAPIView):
                 "feeCollectionPercent": fee_pct,
             }
         )
-
