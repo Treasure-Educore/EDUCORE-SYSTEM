@@ -34,7 +34,7 @@ export default function DashboardCard({ title, value, trend, trendDirection, sub
           <StatIcon />
         </span>
         <span className={cx("stat-card__trend", trendDirection === "down" && "is-down")}>
-          <TrendIcon />
+          {trendDirection === "none" ? null : <TrendIcon />}
           {trend}
         </span>
       </div>
