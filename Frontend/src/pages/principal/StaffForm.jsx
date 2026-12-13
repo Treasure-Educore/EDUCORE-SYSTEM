@@ -1,183 +1,73 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import api, { apiErrorMessage } from "../../api/api";
 import EmptyState from "../../components/EmptyState";
+import FormInput from "../../components/FormInput";
+import LoadingSkeleton from "../../components/LoadingSkeleton";
 import PageHeader from "../../components/PageHeader";
 import { useAuth } from "../../context/AuthContext";
-import {
-  getNextEmployeeNumber,
-  getStaffMemberById,
-  loadDepartments,
-  nonTeachingPositions,
-  secondaryRoleOptions,
-  teacherDepartments,
-  upsertStaffMember,
-} from "../../data/staff";
-import FormInput from "../../components/FormInput";
-import { canManageTeacherAssignments } from "../../data/teacherPermissions";
+import { canManageStaff } from "../../lib/permissions";
+import { administrativeTitles, detailToForm, formToPayload, teacherTitles } from "../../lib/staffMapping";
 
-const teacherPrimaryRoles = ["Teacher", "Class Teacher", "Head of Department", "Deputy Head Teacher", "Director of Studies", "Games Teacher"];
-const administrativePrimaryRoles = ["Accountant", "Librarian", "Secretary", "Nurse", "ICT Administrator"];
-
-function parseList(value) {
-  return String(value || "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function createFormState(staff) {
-  return {
-    staffType: staff?.staffType || "teacher",
-    firstName: staff?.firstName || "",
-    lastName: staff?.lastName || "",
-    gender: staff?.gender || "",
-    dateOfBirth: staff?.dateOfBirth || "",
-    nationalId: staff?.nationalId || "",
-    phoneNumber: staff?.phoneNumber || "",
-    email: staff?.email || "",
-    address: staff?.address || "",
-    dateOfEmployment: staff?.dateOfEmployment || "",
-    profilePhoto: staff?.profilePhoto || "",
-    status: staff?.status || "active",
-    subjectsTaught: staff?.subjectsTaught?.join(", ") || "",
-    department: staff?.department || "",
-    qualification: staff?.qualification || "",
-    classAssigned: staff?.classAssigned || "",
-    position: staff?.position || "",
-    primaryRole: staff?.primaryRole || (staff?.staffType === "non-teaching" ? "Secretary" : "Teacher"),
-    additionalRoles: staff?.additionalRoles?.join(", ") || "",
-  };
-}
-
-function SectionField({ label, children, hint }) {
+function SectionField({ label, children, hint, error }) {
   return (
     <label className="profile-page__field">
       <span className="profile-page__label">{label}</span>
       {children}
       {hint ? <small className="form-field__hint">{hint}</small> : null}
+      {error ? <small className="form-field__error">{error}</small> : null}
     </label>
   );
-}
-
-function TextAreaField(props) {
-  return <textarea className="profile-page__input profile-page__textarea" {...props} />;
-}
-
-function SelectField(props) {
-  return <select className="profile-page__input" {...props} />;
 }
 
 export default function StaffForm({ mode }) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { role } = useAuth();
-  const [departments] = useState(() => loadDepartments());
-  const [staffMember, setStaffMember] = useState(() => (mode === "edit" ? getStaffMemberById(id) : null));
-  const [form, setForm] = useState(() => createFormState(mode === "edit" ? getStaffMemberById(id) : null));
+  const editing = mode === "edit";
+
+  const detailQuery = useQuery({ queryKey: ["staff", id], queryFn: () => api.staff.get(id), enabled: editing });
+  const departmentsQuery = useQuery({ queryKey: ["departments"], queryFn: api.departments });
+  const subjectsQuery = useQuery({ queryKey: ["subjects"], queryFn: api.subjects });
+  const streamsQuery = useQuery({ queryKey: ["streams"], queryFn: api.streams });
+
+  const [form, setForm] = useState(() => detailToForm(null));
   const [errors, setErrors] = useState({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [message, setMessage] = useState("");
 
   useEffect(() => {
-    const nextStaff = mode === "edit" ? getStaffMemberById(id) : null;
-    setStaffMember(nextStaff);
-    setForm(createFormState(nextStaff));
+    if (editing && detailQuery.data) setForm(detailToForm(detailQuery.data));
+    if (!editing) setForm(detailToForm(null));
     setErrors({});
-    setMessage("");
-  }, [id, mode]);
+  }, [editing, detailQuery.data]);
 
-  const employeeNumber = useMemo(() => {
-    return staffMember?.employeeNumber || getNextEmployeeNumber();
-  }, [staffMember]);
+  const saveMutation = useMutation({
+    mutationFn: (payload) => (editing ? api.staff.update(id, payload) : api.staff.create(payload)),
+    onSuccess: (saved) => {
+      queryClient.invalidateQueries({ queryKey: ["staff"] });
+      navigate(`/principal/staff/${saved?.id || id}`, { replace: true });
+    },
+    onError: (error) => setErrors({ form: apiErrorMessage(error, "Unable to save staff profile.") }),
+  });
 
-  const canManageAssignments = canManageTeacherAssignments(role);
-  const availablePrimaryRoles = form.staffType === "teacher" ? teacherPrimaryRoles : administrativePrimaryRoles;
-  const secondaryRoleChoices = secondaryRoleOptions.filter((role) => role !== form.primaryRole);
-  const departmentOptions = departments.length > 0 ? departments.map((department) => department.name) : teacherDepartments;
-
-  function updateField(field) {
-    return (event) => {
-      const value = event.target.value;
-      setForm((current) => {
-        const next = { ...current, [field]: value };
-
-        if (field === "staffType") {
-          next.primaryRole = value === "teacher" ? "Teacher" : "Secretary";
-          next.subjectsTaught = value === "teacher" ? current.subjectsTaught : "";
-          next.classAssigned = value === "teacher" ? current.classAssigned : "";
-          next.position = value === "non-teaching" ? current.position : "";
-        }
-
-        return next;
-      });
-    };
+  if (!canManageStaff(role)) {
+    return (
+      <div className="page-stack">
+        <EmptyState title="Access denied" description="Only the principal and head teachers can add or edit staff." />
+      </div>
+    );
   }
 
-  function validate(nextForm) {
-    const nextErrors = {};
-
-    if (!nextForm.firstName.trim()) nextErrors.firstName = "First name is required.";
-    if (!nextForm.lastName.trim()) nextErrors.lastName = "Last name is required.";
-    if (!nextForm.gender.trim()) nextErrors.gender = "Gender is required.";
-    if (!nextForm.dateOfBirth.trim()) nextErrors.dateOfBirth = "Date of birth is required.";
-    if (!nextForm.nationalId.trim()) nextErrors.nationalId = "National ID is required.";
-    if (!nextForm.phoneNumber.trim()) nextErrors.phoneNumber = "Phone number is required.";
-    if (!nextForm.email.trim()) nextErrors.email = "Email is required.";
-    if (!nextForm.address.trim()) nextErrors.address = "Address is required.";
-    if (!nextForm.dateOfEmployment.trim()) nextErrors.dateOfEmployment = "Employment date is required.";
-    if (!nextForm.department.trim()) nextErrors.department = "Department is required.";
-    if (!nextForm.primaryRole.trim()) nextErrors.primaryRole = "Primary role is required.";
-
-    if (nextForm.staffType === "teacher" && !nextForm.subjectsTaught.trim()) {
-      nextErrors.subjectsTaught = "Enter at least one subject taught.";
-    }
-
-    if (nextForm.staffType === "non-teaching" && !nextForm.position.trim()) {
-      nextErrors.position = "Position is required for administrators.";
-    }
-
-    const parsedRoles = parseList(nextForm.additionalRoles);
-    const parsedClasses = parseList(nextForm.classAssigned);
-    if ((nextForm.primaryRole === "Class Teacher" || parsedRoles.includes("Class Teacher")) && parsedClasses.length === 0) {
-      nextErrors.classAssigned = "Assign at least one class for a class teacher.";
-    }
-
-    return nextErrors;
+  if (editing && detailQuery.isLoading) {
+    return (
+      <div className="page-stack">
+        <LoadingSkeleton rows={6} columns={2} />
+      </div>
+    );
   }
 
-  function handleSubmit(event) {
-    event.preventDefault();
-    setMessage("");
-
-    const nextErrors = validate(form);
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) {
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const payload = {
-        ...form,
-        subjectsTaught: parseList(form.subjectsTaught),
-        additionalRoles: parseList(form.additionalRoles),
-        assignedClasses: parseList(form.classAssigned),
-      };
-
-      const saved = upsertStaffMember(payload, staffMember);
-      setMessage("Staff profile saved successfully.");
-      navigate(`/principal/staff/${saved.id}`, {
-        replace: true,
-        state: { flash: "Staff profile saved successfully." },
-      });
-    } catch (error) {
-      setErrors({ form: error.message || "Unable to save staff profile." });
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
-
-  if (mode === "edit" && !staffMember) {
+  if (editing && (detailQuery.isError || !detailQuery.data)) {
     return (
       <div className="page-stack">
         <PageHeader
@@ -194,176 +84,195 @@ export default function StaffForm({ mode }) {
     );
   }
 
+  const departments = departmentsQuery.data || [];
+  const subjects = subjectsQuery.data || [];
+  const streams = streamsQuery.data || [];
+  const titles = form.staffType === "teacher" ? teacherTitles : administrativeTitles;
+
+  function update(field) {
+    return (event) => {
+      const value = event.target.value;
+      setForm((current) => {
+        const next = { ...current, [field]: value };
+        if (field === "staffType") {
+          next.primaryRole = value === "teacher" ? "Teacher" : "Secretary";
+          if (value !== "teacher") {
+            next.subjectIds = [];
+            next.classAssigned = "";
+          }
+        }
+        return next;
+      });
+    };
+  }
+
+  function toggleSubject(subjectId) {
+    setForm((current) => ({
+      ...current,
+      subjectIds: current.subjectIds.includes(subjectId)
+        ? current.subjectIds.filter((item) => item !== subjectId)
+        : [...current.subjectIds, subjectId],
+    }));
+  }
+
+  function validate() {
+    const next = {};
+    if (!form.firstName.trim()) next.firstName = "First name is required.";
+    if (!form.lastName.trim()) next.lastName = "Last name is required.";
+    if (!form.gender) next.gender = "Gender is required.";
+    if (!form.email.trim()) next.email = "Email is required.";
+    if (!editing && form.password.length < 8) next.password = "Password must be at least 8 characters.";
+    if (form.primaryRole === "Class Teacher" && !form.classAssigned) next.classAssigned = "Pick the class this teacher leads.";
+    return next;
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const nextErrors = validate();
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+    saveMutation.mutate(formToPayload(form, { creating: !editing }));
+  }
+
   return (
     <form className="page-stack staff-form" onSubmit={handleSubmit}>
       <PageHeader
-        title={mode === "edit" ? "Edit Staff Member" : "Register Staff"}
+        title={editing ? "Edit Staff Member" : "Register Staff"}
         subtitle="Create and maintain teacher and administrator records."
         action={
           <div className="student-profile__actions">
             <Link to="/principal/staff" className="secondary-button">
               Cancel
             </Link>
-            <button type="submit" className="primary-button" disabled={isSubmitting}>
-              {isSubmitting ? "Saving..." : mode === "edit" ? "Save Changes" : "Create Staff"}
+            <button type="submit" className="primary-button" disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? "Saving..." : editing ? "Save Changes" : "Create Staff"}
             </button>
           </div>
         }
       />
 
-      {message ? <div className="staff-form__notice staff-form__notice--success">{message}</div> : null}
       {errors.form ? <div className="staff-form__notice staff-form__notice--error">{errors.form}</div> : null}
 
       <section className="data-card">
         <div className="data-card__header">
           <div>
             <h3>Common Details</h3>
-            <p>Fields shared by all staff records.</p>
+            <p>These details also create the staff member's login account.</p>
           </div>
-          <span className="auth-role-pill">Employee No: {employeeNumber}</span>
         </div>
-
         <div className="form-grid">
-          <FormInput label="First Name" value={form.firstName} onChange={updateField("firstName")} error={errors.firstName} />
-          <FormInput label="Last Name" value={form.lastName} onChange={updateField("lastName")} error={errors.lastName} />
-          <SectionField label="Gender">
-            <SelectField value={form.gender} onChange={updateField("gender")}>
+          <FormInput label="First Name" value={form.firstName} onChange={update("firstName")} error={errors.firstName} />
+          <FormInput label="Last Name" value={form.lastName} onChange={update("lastName")} error={errors.lastName} />
+          <SectionField label="Gender" error={errors.gender}>
+            <select className="profile-page__input" value={form.gender} onChange={update("gender")}>
               <option value="">Select gender</option>
               <option value="Male">Male</option>
               <option value="Female">Female</option>
-              <option value="Other">Other</option>
-            </SelectField>
+            </select>
           </SectionField>
-          <FormInput label="Date of Birth" type="date" value={form.dateOfBirth} onChange={updateField("dateOfBirth")} error={errors.dateOfBirth} />
-          <FormInput label="National ID" value={form.nationalId} onChange={updateField("nationalId")} error={errors.nationalId} />
-          <FormInput label="Phone Number" value={form.phoneNumber} onChange={updateField("phoneNumber")} error={errors.phoneNumber} />
-          <FormInput label="Email" value={form.email} onChange={updateField("email")} error={errors.email} />
-          <FormInput label="Address" value={form.address} onChange={updateField("address")} error={errors.address} />
-          <FormInput label="Date of Employment" type="date" value={form.dateOfEmployment} onChange={updateField("dateOfEmployment")} error={errors.dateOfEmployment} />
-          <SectionField label="Profile Photo URL" hint="Optional image link for staff profile cards.">
-            <input className="profile-page__input" value={form.profilePhoto} onChange={updateField("profilePhoto")} placeholder="https://..." />
-          </SectionField>
-          <SectionField label="Status">
-            <SelectField value={form.status} onChange={updateField("status")}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </SelectField>
-          </SectionField>
+          <FormInput label="Date of Birth" type="date" value={form.dateOfBirth} onChange={update("dateOfBirth")} />
+          <FormInput label="National ID" value={form.nationalId} onChange={update("nationalId")} />
+          <FormInput label="Phone Number" value={form.phoneNumber} onChange={update("phoneNumber")} />
+          <FormInput label="Email (login)" type="email" value={form.email} onChange={update("email")} error={errors.email} />
+          {!editing ? (
+            <FormInput
+              label="Temporary Password"
+              type="password"
+              value={form.password}
+              onChange={update("password")}
+              error={errors.password}
+              hint="At least 8 characters. The staff member signs in with this."
+              autoComplete="new-password"
+            />
+          ) : null}
+          <FormInput label="Address" value={form.address} onChange={update("address")} />
+          <FormInput label="Date of Employment" type="date" value={form.dateOfEmployment} onChange={update("dateOfEmployment")} />
+          {editing ? (
+            <SectionField label="Status" hint="Inactive staff can no longer sign in.">
+              <select className="profile-page__input" value={form.status} onChange={update("status")}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </SectionField>
+          ) : null}
           <SectionField label="Staff Type">
-            <SelectField value={form.staffType} onChange={updateField("staffType")}>
+            <select className="profile-page__input" value={form.staffType} onChange={update("staffType")}>
               <option value="teacher">Teacher</option>
               <option value="non-teaching">Administrator</option>
-            </SelectField>
+            </select>
           </SectionField>
         </div>
       </section>
 
-      {canManageAssignments ? (
-        <section className="data-card">
-          <div className="data-card__header">
-            <div>
-              <h3>Role Assignment</h3>
-              <p>Assign a primary role and any supporting roles.</p>
-            </div>
+      <section className="data-card">
+        <div className="data-card__header">
+          <div>
+            <h3>Role</h3>
+            <p>The job title decides what the person can do in the system.</p>
           </div>
-
-          <div className="form-grid">
-            <SectionField label="Primary Role">
-              <SelectField value={form.primaryRole} onChange={updateField("primaryRole")}>
-                <option value="">Select role</option>
-                {availablePrimaryRoles.map((role) => (
-                  <option key={role} value={role}>
-                    {role}
-                  </option>
-                ))}
-              </SelectField>
-              {errors.primaryRole ? <small className="form-field__error">{errors.primaryRole}</small> : null}
-            </SectionField>
-
-            <SectionField label="Additional Roles" hint="Use commas to separate multiple roles.">
-              <TextAreaField value={form.additionalRoles} onChange={updateField("additionalRoles")} rows={3} placeholder={secondaryRoleChoices.join(", ")} />
-            </SectionField>
-          </div>
-        </section>
-      ) : null}
+        </div>
+        <div className="form-grid">
+          <SectionField label="Job Title">
+            <select className="profile-page__input" value={form.primaryRole} onChange={update("primaryRole")}>
+              {titles.map((title) => (
+                <option key={title} value={title}>
+                  {title}
+                </option>
+              ))}
+            </select>
+          </SectionField>
+          <SectionField label="Department">
+            <select className="profile-page__input" value={form.departmentId} onChange={update("departmentId")}>
+              <option value="">None</option>
+              {departments.map((department) => (
+                <option key={department.id} value={department.id}>
+                  {department.name}
+                </option>
+              ))}
+            </select>
+          </SectionField>
+          <FormInput label="Qualification" value={form.qualification} onChange={update("qualification")} />
+          {form.staffType !== "teacher" ? <FormInput label="Position" value={form.position} onChange={update("position")} /> : null}
+          <SectionField label="Additional Roles" hint="Optional, comma-separated.">
+            <textarea className="profile-page__input profile-page__textarea" rows={2} value={form.additionalRoles} onChange={update("additionalRoles")} />
+          </SectionField>
+        </div>
+      </section>
 
       {form.staffType === "teacher" ? (
         <section className="data-card">
           <div className="data-card__header">
             <div>
-              <h3>Teacher Information</h3>
-              <p>Teaching assignments and academic profile.</p>
+              <h3>Teaching</h3>
+              <p>Subjects taught and the class this teacher leads, if any.</p>
             </div>
           </div>
-
           <div className="form-grid">
-            <SectionField label="Subjects Taught" hint="Comma-separated subjects.">
-              <TextAreaField value={form.subjectsTaught} onChange={updateField("subjectsTaught")} rows={3} placeholder="Mathematics, Physics" />
-              {errors.subjectsTaught ? <small className="form-field__error">{errors.subjectsTaught}</small> : null}
-            </SectionField>
-
-            <SectionField label="Department">
-              <SelectField value={form.department} onChange={updateField("department")}>
-                <option value="">Select department</option>
-                {departmentOptions.map((department) => (
-                  <option key={department} value={department}>
-                    {department}
+            <SectionField label="Class Teacher Of" error={errors.classAssigned}>
+              <select className="profile-page__input" value={form.classAssigned} onChange={update("classAssigned")}>
+                <option value="">None</option>
+                {streams.map((stream) => (
+                  <option key={stream.id} value={stream.display_name}>
+                    {stream.display_name}
                   </option>
                 ))}
-              </SelectField>
-              {errors.department ? <small className="form-field__error">{errors.department}</small> : null}
+              </select>
             </SectionField>
-
-            <FormInput label="Qualification" value={form.qualification} onChange={updateField("qualification")} />
-            {canManageAssignments ? (
-              <FormInput
-                label="Class Assigned"
-                value={form.classAssigned}
-                onChange={updateField("classAssigned")}
-                error={errors.classAssigned}
-                hint="Optional, but required if Class Teacher is selected."
-              />
-            ) : null}
-          </div>
-        </section>
-      ) : (
-        <section className="data-card">
-          <div className="data-card__header">
-            <div>
-              <h3>Administrator Information</h3>
-              <p>Department and support role details.</p>
+            <div className="form-field form-field--wide teacher-leadership">
+              <span className="form-field__label">Subjects Taught</span>
+              <div className="teacher-leadership__options">
+                {subjects.length === 0 ? <small className="form-field__hint">No subjects have been created yet.</small> : null}
+                {subjects.map((subject) => (
+                  <label className="teacher-leadership__option" key={subject.id}>
+                    <input type="checkbox" checked={form.subjectIds.includes(subject.id)} onChange={() => toggleSubject(subject.id)} />
+                    <span>{subject.name}</span>
+                  </label>
+                ))}
+              </div>
             </div>
           </div>
-
-          <div className="form-grid">
-            <SectionField label="Position">
-              <SelectField value={form.position} onChange={updateField("position")}>
-                <option value="">Select position</option>
-                {nonTeachingPositions.map((position) => (
-                  <option key={position} value={position}>
-                    {position}
-                  </option>
-                ))}
-              </SelectField>
-              {errors.position ? <small className="form-field__error">{errors.position}</small> : null}
-            </SectionField>
-
-            <SectionField label="Department">
-              <SelectField value={form.department} onChange={updateField("department")}>
-                <option value="">Select department</option>
-                {departments.map((department) => (
-                  <option key={department.id} value={department.name}>
-                    {department.name}
-                  </option>
-                ))}
-              </SelectField>
-              {errors.department ? <small className="form-field__error">{errors.department}</small> : null}
-            </SectionField>
-
-            <FormInput label="Qualification" value={form.qualification} onChange={updateField("qualification")} />
-          </div>
         </section>
-      )}
+      ) : null}
     </form>
   );
 }
