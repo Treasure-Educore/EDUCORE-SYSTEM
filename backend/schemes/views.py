@@ -1,4 +1,6 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import viewsets
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -138,17 +140,20 @@ class SubmissionsViewSet(viewsets.ViewSet):
 
 	@action(detail=True, methods=['patch'], url_path='review', permission_classes=[IsDOS | IsHeadTeacher | IsAdmin])
 	def review(self, request, pk=None):
-		parts = pk.split('-', 1)
-		item_type, item_id = parts[0], parts[1]
+		item_type, _, item_id = (pk or '').partition('-')
+		if item_type not in ('sow', 'lp') or not item_id:
+			raise NotFound('Unknown submission id.')
 		new_status = request.data.get('status')
+		if new_status not in ('Approved', 'Revision Requested'):
+			raise ValidationError({'status': 'Must be "Approved" or "Revision Requested".'})
+		model = SchemeOfWork if item_type == 'sow' else LessonPlan
+		try:
+			obj = model.objects.get(id=item_id)
+		except (model.DoesNotExist, DjangoValidationError, ValueError):
+			raise NotFound('Submission not found.')
 		feedback = request.data.get('feedback', '')
-		if item_type == 'sow':
-			obj = SchemeOfWork.objects.get(id=item_id)
-		else:
-			obj = LessonPlan.objects.get(id=item_id)
 		obj.status = new_status
 		obj.feedback = feedback
 		obj.reviewed_date = timezone.now().date()
 		obj.save()
 		return Response({'id': pk, 'status': new_status, 'feedback': feedback})
-
