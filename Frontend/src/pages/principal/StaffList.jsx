@@ -7,7 +7,7 @@ import LoadingSkeleton from "../../components/LoadingSkeleton";
 import PageHeader from "../../components/PageHeader";
 import { useAuth } from "../../context/AuthContext";
 import { canManageStaff } from "../../lib/permissions";
-import { initials, primaryRoleOf, staffTypeOf } from "../.../lib/staffMapping";
+import { initials, primaryRoleOf, staffTypeOf } from "../../lib/staffMapping";
 
 export default function StaffList() {
   const navigate = useNavigate();

@@ -8,7 +8,7 @@ import LoadingSkeleton from "../../components/LoadingSkeleton";
 import PageHeader from "../../components/PageHeader";
 import { useAuth } from "../../context/AuthContext";
 import { canManageStaff } from "../../lib/permissions";
-import { administrativeTitles, detailToForm, formToPayload, teacherTitles } from "../.../lib/staffMapping";
+import { administrativeTitles, detailToForm, formToPayload, teacherTitles } from "../../lib/staffMapping";
 
 function SectionField({ label, children, hint, error }) {
   return (
