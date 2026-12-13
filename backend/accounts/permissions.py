@@ -42,3 +42,8 @@ class IsTeacherOrDOS(RolePermission):
 
 class IsAdminOrHeadTeacherOrDOS(RolePermission):
     allowed_roles = ("admin", "head_teacher", "dos")
+
+
+class CanRegisterStudents(RolePermission):
+    """Admissions: administrative staff may register and edit students."""
+    allowed_roles = ("admin", "head_teacher", "non_teaching")
