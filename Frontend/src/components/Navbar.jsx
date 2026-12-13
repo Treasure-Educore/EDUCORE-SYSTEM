@@ -18,7 +18,7 @@ export default function Navbar({ title, searchValue, onSearchChange, onMenuToggl
   const triggerRef = useRef(null);
   const containerRef = useRef(null);
   const menuRef = useRef(null);
-  const displayName = user?.username || "Admin User";
+  const displayName = user?.name || user?.username || "User";
   const subtitle = formatRoleLabel(user?.role);
 
   useEffect(() => {
