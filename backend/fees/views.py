@@ -6,13 +6,17 @@ from accounts.permissions import IsAdmin, IsBursar, IsHeadTeacher
 from marks.models import Term
 from students.models import Student
 
-from .models import Bursary, FeeBalance, FeeStructure, Payment
+from .models import Bursary, Expense, FeeBalance, FeeStructure, Payment
 from .serializers import (
     BursarySerializer,
+    ExpenseSerializer,
     FeeRecordSerializer,
+    FeeStructureSerializer,
     FeeSummarySerializer,
     PaymentCreateSerializer,
+    PaymentSerializer,
 )
+from .services import term_fee_totals
 
 
 def build_fee_record(student, fee_structure, balance=None):
@@ -121,38 +125,20 @@ class FeeSummaryView(generics.RetrieveAPIView):
         if not current_term:
             return Response({"detail": "No current term set."}, status=400)
 
-        fee_structures = FeeStructure.objects.filter(term=current_term)
-        total_expected = (
-            fee_structures.aggregate(total=models.Sum("amount_expected"))["total"] or 0
-        )
-        total_collected = (
-            Payment.objects.filter(fee_structure__term=current_term).aggregate(
-                total=models.Sum("amount")
-            )["total"]
-            or 0
-        )
-        total_outstanding = max(0, float(total_expected) - float(total_collected))
+        totals = term_fee_totals(current_term)
         active_bursaries = Bursary.objects.filter(
             term=current_term,
             is_active=True,
         ).count()
-        students_fully_paid = FeeBalance.objects.filter(
-            fee_structure__term=current_term,
-            outstanding=0,
-        ).count()
-        students_pending = FeeBalance.objects.filter(
-            fee_structure__term=current_term,
-            outstanding__gt=0,
-        ).count()
 
         serializer = self.get_serializer(
             {
-                "totalExpected": float(total_expected),
-                "totalCollected": float(total_collected),
-                "totalOutstanding": total_outstanding,
+                "totalExpected": float(totals["expected"]),
+                "totalCollected": float(totals["collected"]),
+                "totalOutstanding": float(totals["outstanding"]),
                 "activeBursaries": active_bursaries,
-                "studentsFullyPaid": students_fully_paid,
-                "studentsPending": students_pending,
+                "studentsFullyPaid": totals["fully_paid"],
+                "studentsPending": totals["pending"],
             }
         )
         return Response(serializer.data)
@@ -165,3 +151,47 @@ class BursaryViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         return Bursary.objects.select_related("student", "term").all()
+
+
+class PaymentListView(generics.ListAPIView):
+    """
+    GET /api/fees/payments/history/?studentNumber=...&termId=...
+    """
+
+    serializer_class = PaymentSerializer
+    permission_classes = [IsBursar | IsAdmin | IsHeadTeacher]
+
+    def get_queryset(self):
+        qs = Payment.objects.select_related("student", "received_by").all()
+        student_number = self.request.query_params.get("studentNumber")
+        term_id = self.request.query_params.get("termId")
+        if student_number:
+            qs = qs.filter(student__student_number=student_number)
+        if term_id:
+            qs = qs.filter(fee_structure__term_id=term_id)
+        return qs
+
+
+class FeeStructureViewSet(viewsets.ModelViewSet):
+    serializer_class = FeeStructureSerializer
+    filterset_fields = ["term", "stream"]
+
+    def get_permissions(self):
+        if self.action in ("list", "retrieve"):
+            return [(IsBursar | IsAdmin | IsHeadTeacher)()]
+        return [(IsBursar | IsAdmin)()]
+
+    def get_queryset(self):
+        return FeeStructure.objects.select_related("stream__class_level", "term").all()
+
+
+class ExpenseViewSet(viewsets.ModelViewSet):
+    serializer_class = ExpenseSerializer
+    permission_classes = [IsBursar | IsAdmin]
+    filterset_fields = ["category"]
+
+    def get_queryset(self):
+        return Expense.objects.select_related("recorded_by").all()
+
+    def perform_create(self, serializer):
+        serializer.save(recorded_by=self.request.user)
