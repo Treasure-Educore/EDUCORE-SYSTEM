@@ -4,10 +4,16 @@ from django.db import models
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import generics
-from rest_framework.permissions import IsAuthenticated
+from django.conf import settings
+
+from accounts.permissions import RolePermission
 from rest_framework.response import Response
 
 from students.models import Student
+
+
+class CanViewReports(RolePermission):
+    allowed_roles = ("teacher", "dos", "admin", "head_teacher")
 
 
 def build_student_report_card(student_id, term_id=None):
@@ -85,7 +91,7 @@ class StudentReportCardView(generics.RetrieveAPIView):
     GET /api/reports/student/{student_id}/?termId=UUID
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [CanViewReports]
 
     def get(self, request, pk):
         data = build_student_report_card(pk, request.query_params.get("termId"))
@@ -97,7 +103,7 @@ class ReportCardPDFView(generics.RetrieveAPIView):
     GET /api/reports/student/{student_id}/pdf/?termId=UUID
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [CanViewReports]
 
     def get(self, request, pk):
         from reportlab.lib import colors
@@ -110,7 +116,7 @@ class ReportCardPDFView(generics.RetrieveAPIView):
         data = build_student_report_card(pk, request.query_params.get("termId"))
         term_id = request.query_params.get("termId")
         term = (
-            Term.objects.get(id=term_id)
+            get_object_or_404(Term, id=term_id)
             if term_id
             else Term.objects.filter(is_current=True).first()
         )
@@ -129,8 +135,8 @@ class ReportCardPDFView(generics.RetrieveAPIView):
         story = []
 
         header_data = [
-            ["GREENFIELD SECONDARY SCHOOL"],
-            ["P.O. Box 123, Kampala - Tel: +256 414 000 000"],
+            [settings.SCHOOL_NAME.upper()],
+            [settings.SCHOOL_ADDRESS],
             [f"STUDENT REPORT CARD - {term_name.upper()}"],
         ]
         header_table = Table(header_data, colWidths=[17 * cm])
