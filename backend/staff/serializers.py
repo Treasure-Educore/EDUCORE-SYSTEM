@@ -26,14 +26,47 @@ class StaffListSerializer(serializers.ModelSerializer):
     role = serializers.CharField(source='user.role', read_only=True)
     subjects = serializers.SerializerMethodField()
     classTeacher = serializers.CharField(source='class_teacher_stream', read_only=True)
+    department = serializers.CharField(source='department.name', read_only=True, default='')
+    phone = serializers.CharField(read_only=True)
 
     class Meta:
         model = StaffProfile
-        fields = ['id', 'fullName', 'email', 'role', 'tin', 'subjects', 'classTeacher', 'status']
+        fields = ['id', 'fullName', 'email', 'role', 'tin', 'subjects', 'classTeacher', 'status', 'department', 'phone']
 
     def get_subjects(self, obj):
         """Return list of subject names, not objects"""
         return [subject.name for subject in obj.subjects.all()]
+
+
+class StaffDetailSerializer(StaffListSerializer):
+    """Serializer for GET /api/staff/{id}/ - everything the profile and edit forms need"""
+    departmentId = serializers.UUIDField(source='department_id', read_only=True)
+    subjectIds = serializers.SerializerMethodField()
+    gender = serializers.CharField(read_only=True)
+    bankAccount = serializers.CharField(source='bank_account', read_only=True)
+    patronClub = serializers.CharField(source='patron_club', read_only=True)
+    userId = serializers.UUIDField(source='user_id', read_only=True)
+
+    class Meta(StaffListSerializer.Meta):
+        fields = StaffListSerializer.Meta.fields + [
+            'departmentId', 'subjectIds', 'gender', 'bankAccount', 'patronClub', 'userId', 'extra',
+        ]
+
+    def get_subjectIds(self, obj):
+        return [str(subject.id) for subject in obj.subjects.all()]
+
+
+MAX_EXTRA_BYTES = 20000
+
+
+def _validate_extra(value):
+    import json
+
+    if not isinstance(value, dict):
+        raise serializers.ValidationError('Must be an object.')
+    if len(json.dumps(value)) > MAX_EXTRA_BYTES:
+        raise serializers.ValidationError('Too large. Do not include files or images.')
+    return value
 
 
 class StaffCreateSerializer(serializers.Serializer):
@@ -58,6 +91,15 @@ class StaffCreateSerializer(serializers.Serializer):
     )
     class_teacher_stream = serializers.CharField(max_length=20, required=False, allow_blank=True)
     patron_club = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    extra = serializers.JSONField(required=False)
+
+    def validate_extra(self, value):
+        return _validate_extra(value)
+
+    def validate_email(self, value):
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError('A user with this email already exists.')
+        return value
 
     def create(self, validated_data):
         # Extract subject_ids before creating
@@ -80,7 +122,8 @@ class StaffCreateSerializer(serializers.Serializer):
             bank_account=validated_data.get('bank_account', ''),
             department=validated_data.get('department_id'),
             class_teacher_stream=validated_data.get('class_teacher_stream', ''),
-            patron_club=validated_data.get('patron_club', '')
+            patron_club=validated_data.get('patron_club', ''),
+            extra=validated_data.get('extra', {}),
         )
         
         # Add subjects
@@ -118,6 +161,16 @@ class StaffUpdateSerializer(serializers.Serializer):
         choices=['Active', 'On Leave', 'Inactive'],
         required=False
     )
+    extra = serializers.JSONField(required=False)
+
+    def validate_extra(self, value):
+        return _validate_extra(value)
+
+    def validate_email(self, value):
+        user_id = self.instance.user_id if self.instance else None
+        if User.objects.filter(email__iexact=value).exclude(id=user_id).exists():
+            raise serializers.ValidationError('A user with this email already exists.')
+        return value
 
     def update(self, instance, validated_data):
         # Extract subject_ids before updating
@@ -150,7 +203,14 @@ class StaffUpdateSerializer(serializers.Serializer):
             instance.patron_club = validated_data['patron_club']
         if 'status' in validated_data:
             instance.status = validated_data['status']
-        
+            # An inactive staff member can no longer sign in.
+            should_be_active = validated_data['status'] != 'Inactive'
+            if user.is_active != should_be_active:
+                user.is_active = should_be_active
+                user.save(update_fields=['is_active'])
+        if 'extra' in validated_data:
+            instance.extra = validated_data['extra']
+
         instance.save()
         
         # Update subjects
