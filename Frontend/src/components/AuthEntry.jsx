@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { persistSelectedRole, roles } from "../data/roles";
-import { DashboardIcon, TeachersIcon, StudentsIcon, LibraryIcon, SettingsIcon, ExamsIcon } from "./icons";
+import { DashboardIcon, TeachersIcon, StudentsIcon, ReportsIcon, SettingsIcon, ExamsIcon } from "./icons";
 
 const roleIcons = {
   principal: DashboardIcon,
@@ -9,7 +9,7 @@ const roleIcons = {
   dos: ExamsIcon,
   teacher: StudentsIcon,
   "non-teaching-staff": SettingsIcon,
-  librarian: LibraryIcon,
+  bursar: ReportsIcon,
 };
 
 export default function AuthEntry() {
