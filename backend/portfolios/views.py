@@ -1,13 +1,17 @@
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
+from accounts.permissions import RolePermission
 
 from .models import PortfolioItem
 from .serializers import PortfolioItemSerializer
 
 
+class CanManagePortfolios(RolePermission):
+    allowed_roles = ("teacher", "dos", "admin", "head_teacher")
+
+
 class PortfolioItemViewSet(viewsets.ModelViewSet):
     serializer_class = PortfolioItemSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [CanManagePortfolios]
 
     def get_queryset(self):
         qs = PortfolioItem.objects.select_related("student", "uploaded_by").all()
