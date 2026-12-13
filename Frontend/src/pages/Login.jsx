@@ -18,7 +18,7 @@ function getPostLoginPath(role) {
 export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, isAuthenticated } = useAuth();
+  const { login, isAuthenticated, role: authRole } = useAuth();
   const [form, setForm] = useState({ username: "", password: "" });
   const [fieldError, setFieldError] = useState("");
   const role = new URLSearchParams(location.search).get("role") || loadSelectedRole();
@@ -33,7 +33,7 @@ export default function Login() {
   });
 
   if (isAuthenticated) {
-    return <Navigate to={getPostLoginPath(role)} replace />;
+    return <Navigate to={getPostLoginPath(authRole || role)} replace />;
   }
 
   if (!selectedRole) {
@@ -45,7 +45,7 @@ export default function Login() {
     setFieldError("");
 
     if (!form.username.trim() || !form.password.trim()) {
-      setFieldError("Both username and password are required.");
+      setFieldError("Both email and password are required.");
       return;
     }
 
@@ -72,11 +72,11 @@ export default function Login() {
 
         <form className="auth-form" onSubmit={handleSubmit}>
           <label className="auth-field">
-            <span>Username</span>
+            <span>Email</span>
             <input
-              type="text"
+              type="email"
               autoComplete="username"
-              placeholder="Enter your username"
+              placeholder="you@school.edu"
               value={form.username}
               onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))}
             />
