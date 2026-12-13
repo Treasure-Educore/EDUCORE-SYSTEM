@@ -38,3 +38,7 @@ class IsAdminOrHeadTeacher(RolePermission):
 
 class IsTeacherOrDOS(RolePermission):
     allowed_roles = ("teacher", "dos")
+
+
+class IsAdminOrHeadTeacherOrDOS(RolePermission):
+    allowed_roles = ("admin", "head_teacher", "dos")
