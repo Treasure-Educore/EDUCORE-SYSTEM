@@ -30,12 +30,30 @@ export const roles = [
     href: "/login?role=non-teaching-staff",
   },
   {
-    key: "librarian",
-    label: "Librarian",
-    description: "Manage library resources and book lending",
-    href: "/login?role=librarian",
+    key: "bursar",
+    label: "Bursar",
+    description: "Manage fees, payments and school expenses",
+    href: "/login?role=bursar",
   },
 ];
+
+// Backend role -> role key used by this app's screens and permissions.
+export const backendRoleToFrontend = {
+  admin: "principal",
+  head_teacher: "head-teacher",
+  dos: "dos",
+  teacher: "teacher",
+  non_teaching: "non-teaching-staff",
+  bursar: "bursar",
+};
+
+export const frontendRoleToBackend = Object.fromEntries(
+  Object.entries(backendRoleToFrontend).map(([backend, frontend]) => [frontend, backend]),
+);
+
+export function roleLabelFor(roleKey) {
+  return roles.find((role) => role.key === roleKey)?.label || roleKey;
+}
 
 const SELECTED_ROLE_KEY = "educore.selectedRole";
 
