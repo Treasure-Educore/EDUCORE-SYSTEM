@@ -157,6 +157,8 @@ export function createEmptyStudentAdmission(record = null) {
       academicYear: normalizeText(academic.academicYear || record?.academicYear || getAcademicYearFallback(record)),
       className: normalizeText(academic.className || record?.currentClass || ""),
       stream: normalizeText(academic.stream || record?.stream || ""),
+      streamId: normalizeText(academic.streamId || ""),
+      dormitoryId: normalizeText(academic.dormitoryId || ""),
       previousSchool: normalizeText(academic.previousSchool || record?.previousSchool || ""),
       house: normalizeText(academic.house || record?.house || ""),
       boardingStatus: normalizeChoice(academic.boardingStatus || record?.boardingStatus, boardingStatusOptions, "Day Scholar"),
